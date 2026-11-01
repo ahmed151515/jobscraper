@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from jobscraper.ai import AIError
+from jobscraper.classify import run_classify
+from jobscraper.config import save_config, set_filter_keywords, set_filter_mode, set_filter_prompt
+from jobscraper.models import AIResult, ChannelInfo, FetchedItem
+
+
+def _seed(db):
+    db.sync_channels([ChannelInfo("a@newsletter", "A")])
+    db.save_page(
+        "a@newsletter",
+        [
+            FetchedItem("a@newsletter", 1, "Backend developer", True),
+            FetchedItem("a@newsletter", 2, "Frontend developer", True),
+        ],
+    )
+
+
+def test_keyword_classification(app_paths, config, db):
+    _seed(db)
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+    result = run_classify(app_paths, config, db)
+    assert result.total == 2
+    assert result.matched == 1
+    assert result.rejected == 1
+    assert db.counts().unreviewed == 1
+
+
+def test_ai_success(app_paths, config, db):
+    _seed(db)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake"
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+
+    class FakeClient:
+        def __init__(self, ai_config):
+            assert ai_config.criteria == "Only backend jobs"
+
+        def classify_batch(self, posts):
+            return [AIResult("Backend" in item["content"], "fake") for item in posts]
+
+    result = run_classify(app_paths, config, db, ai_client_factory=FakeClient)
+    assert result.matched == 1
+    assert result.rejected == 1
+
+
+def test_ai_failure_retries(app_paths, config, db):
+    _seed(db)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake"
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+
+    class BrokenClient:
+        def __init__(self, ai_config):
+            pass
+
+        def classify_batch(self, posts):
+            raise AIError("down")
+
+    result = run_classify(app_paths, config, db, ai_client_factory=BrokenClient)
+    assert result.failed == 2
+    assert db.counts().failed == 2
+    assert all(post["attempts"] == 1 for post in db.pending_posts())

@@ -1,0 +1,48 @@
+# Build with:
+#   pyinstaller --noconfirm packaging/jobscraper.spec
+#
+# The bundle is intentionally one-directory. neonize loads a native DLL/so
+# from its package directory, so one-file extraction adds startup and cleanup
+# failure modes for little benefit.
+import os
+
+from PyInstaller.utils.hooks import collect_all, collect_data_files
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+neonize_datas, neonize_binaries, neonize_hidden = collect_all("neonize")
+jobscraper_datas = collect_data_files("jobscraper", includes=["migrations/*.sql"])
+
+a = Analysis(
+    [os.path.join(SPECPATH, "entry.py")],
+    pathex=[os.path.join(ROOT, "src")],
+    binaries=neonize_binaries,
+    datas=neonize_datas + jobscraper_datas,
+    hiddenimports=neonize_hidden,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="js",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="JobScraper",
+)

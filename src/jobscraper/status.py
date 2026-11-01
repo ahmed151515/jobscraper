@@ -1,0 +1,118 @@
+"""Human-readable `js status` output."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from .config import Config, effective_keywords
+from .db import Database
+from .paths import AppPaths
+
+
+def _when(value: int | None) -> str:
+    if not value:
+        return "never"
+    return datetime.fromtimestamp(int(value)).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def render_status(paths: AppPaths, config: Config, db: Database) -> str:
+    data = db.status_data()
+    counts = data.counts
+    lines = [
+        f"Data directory: {paths.root}",
+        f"Config: {paths.config}",
+        f"Filter: {config.filter_mode} (version {config.filter_version})",
+    ]
+    if config.filter_mode == "keywords":
+        keywords = effective_keywords(config)
+        lines.append(
+            "Keywords: " + (", ".join(keywords) if keywords else "(not configured)")
+        )
+    else:
+        prompt = config.filter_ai_prompt.strip()
+        lines.append("AI prompt: " + (prompt if prompt else "(not configured)"))
+        lines.append(
+            f"AI: {config.ai_base_url or '(not configured)'} / "
+            f"{config.ai_model or '(not configured)'}"
+        )
+
+    lines.extend(
+        [
+            f"Classify when: {config.classify_when}",
+            f"Schedule interval: {config.fetch_interval_minutes} minutes",
+            "",
+            f"Pending: {counts.pending}",
+            f"Unreviewed: {counts.unreviewed}",
+            f"Rejected: {counts.rejected}",
+            f"Failed: {counts.failed}",
+            f"Reviewed: {counts.reviewed}",
+        ]
+    )
+
+    if counts.pending:
+        lines.append(
+            f"Warning: {counts.pending} Posts are waiting for classification. "
+            "Run `js classify`."
+        )
+
+    failed = db.failed_errors()
+    if failed:
+        lines.append("")
+        lines.append("Failed classifications:")
+        for item in failed:
+            preview = " ".join(str(item["content"]).split())[:100]
+            lines.append(
+                f"  - {preview} (attempts {item['attempts']}): {item['error']}"
+            )
+
+    fetch = data.last_fetch
+    if fetch:
+        lines.extend(
+            [
+                "",
+                f"Last fetch: {_when(fetch.get('started_at'))} "
+                f"({fetch.get('status')})",
+                f"  Channels: {fetch.get('channels_ok', 0)} ok, "
+                f"{fetch.get('channels_failed', 0)} failed; "
+                f"{fetch.get('new_posts', 0)} new Posts",
+            ]
+        )
+        if fetch.get("error"):
+            lines.append(f"  Error: {fetch['error']}")
+    else:
+        lines.extend(["", "Last fetch: never"])
+
+    classify = data.last_classify
+    if classify:
+        lines.extend(
+            [
+                f"Last classify: {_when(classify.get('started_at'))} "
+                f"({classify.get('status')})",
+                f"  {classify.get('total', 0)} total, "
+                f"{classify.get('matched', 0)} matched, "
+                f"{classify.get('rejected', 0)} rejected, "
+                f"{classify.get('failed', 0)} failed",
+            ]
+        )
+        if classify.get("error"):
+            lines.append(f"  Error: {classify['error']}")
+    else:
+        lines.append("Last classify: never")
+
+    if data.channels:
+        lines.extend(["", "Channels:"])
+        for channel in data.channels:
+            state = "enabled" if channel["enabled"] else "disabled"
+            line = (
+                f"  [{'x' if channel['enabled'] else ' '}] {channel['name']} "
+                f"({channel['jid']}) {state}; "
+                f"last server id {channel['last_server_id']}; "
+                f"fetched {_when(channel['last_fetched_at'])}"
+            )
+            if channel.get("last_error"):
+                line += f"; error: {channel['last_error']}"
+            lines.append(line)
+    else:
+        lines.extend(["", "Channels: none. Run `js channels`."])
+
+    return "\n".join(lines)

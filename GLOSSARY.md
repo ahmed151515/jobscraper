@@ -1,0 +1,129 @@
+# Job Scraper
+
+A local-first tool that collects Posts from WhatsApp Channels the user already follows, classifies them against one Filter, and shows Matched Posts for human Review. Fetching and classification are separate commands.
+
+## Language
+
+**Channel**:
+A WhatsApp newsletter that the account already follows and that the user has enabled for collection. The tool never adds or follows Channels.
+_Avoid_: group, chat, feed
+
+**Source**:
+A Channel in which a Post was seen. One Post can have several Sources.
+_Avoid_: origin, provider, account
+
+**Post**:
+A text or caption published in a Channel; the unit that is stored, classified, and reviewed. Media without text or a caption is skipped.
+_Avoid_: message, item, job
+
+**First seen**:
+The time the tool fetched a Post. WhatsApp does not provide a reliable Post timestamp through `neonize`, so this is the time shown in the UI.
+_Avoid_: posted at, published at
+
+**Post hash**:
+The SHA-256 of the Post's normalized text. It identifies a Post across Sources. The raw text is stored for display.
+_Avoid_: ID, checksum
+
+**Filter**:
+The single configuration that defines which Posts count as Matched. It is either Keyword mode or AI mode, never both.
+_Avoid_: query, criteria, rule, prompt
+
+**Keyword mode**:
+A Filter mode with one include list. A Post is Matched when any keyword appears as a whole word or phrase. An empty list means the Filter is not configured.
+_Avoid_: include/exclude, all-match, regex
+
+**AI mode**:
+A Filter mode that uses a separate AI prompt and an OpenAI-compatible endpoint. Keywords are retained but ignored while this mode is active.
+_Avoid_: hybrid, keyword+AI
+
+**Filter version**:
+An integer that increases when the effective Filter changes. It records which Filter produced a Classification; it does not trigger reclassification.
+_Avoid_: revision, generation
+
+**Filter fingerprint**:
+A SHA-256 hash of the canonical Filter settings. It detects manual edits to `config.json` and lets the tool increment the Filter version.
+_Avoid_: checksum, hash
+
+**Classification**:
+The decision or attempt to decide whether a Post is Matched or Rejected. A technical failure is recorded as Failed, not Rejected.
+_Avoid_: filtering, scoring, tagging
+
+**Classify**:
+The command `js classify`, or the automatic phase after `js fetch` when `classify.when` is `on_fetch`. It reads Pending and Failed Posts, applies the current Filter, and records Classifications. It never connects to WhatsApp.
+_Avoid_: sync, fetch, filter
+
+**Fetch**:
+The command `js fetch`. It connects to WhatsApp, reads enabled Channels, and stores new Posts. It does not require a Filter. It classifies afterward only when `classify.when` is `on_fetch`.
+_Avoid_: sync, scrape, crawl, listen
+
+**Classify when**:
+The `config.json` setting `classify.when`: `on_fetch` runs classification after every fetch; `manual` leaves Posts Pending until the user runs `js classify`.
+_Avoid_: schedule, timer
+
+**Status**:
+The Classification state of a Post: Pending, Matched, Rejected, or Failed.
+_Avoid_: state, result
+
+**Pending**:
+A Post that has not been Classified yet. Pending Posts are not a tab; the UI shows their count and a warning.
+_Avoid_: new, unprocessed
+
+**Matched**:
+A Post that the Classification says satisfies the Filter.
+_Avoid_: relevant, accepted, passed
+
+**Rejected**:
+A Post that the Classification says does not satisfy the Filter. Rejected Posts are read-only in the UI.
+_Avoid_: irrelevant, skipped, failed
+
+**Failed**:
+A Post whose Classification could not be completed because of an API, parsing, or technical error. It is retried on the next classification run and is read-only in the UI.
+_Avoid_: rejected, error, broken
+
+**Reviewed**:
+A Matched Post that the user has acknowledged. The user can undo the Review.
+_Avoid_: seen, read, done, archived
+
+**Unreviewed**:
+A Matched Post that the user has not acknowledged.
+_Avoid_: pending, new
+
+**Review**:
+The act of marking a Matched Post as Reviewed, or undoing that mark.
+_Avoid_: triage, approve
+
+**Channel cursor**:
+The highest WhatsApp server ID processed for a Channel. It advances even when a Post is contentless or a duplicate.
+_Avoid_: offset, page, last message
+
+**Fetch run**:
+One execution of `js fetch`, recorded with its start, finish, status, Channel counts, and new Post count.
+_Avoid_: sync, job
+
+**Classify run**:
+One execution of classification, recorded with its start, finish, status, total, Matched, Rejected, and Failed counts.
+_Avoid_: sync, batch
+
+**Classifier**:
+The component that applies the Filter to Pending and Failed Posts. It is either the keyword matcher or the AI client.
+_Avoid_: AI, model, filter
+
+**Model**:
+The external AI model that AI mode calls through an OpenAI-compatible endpoint.
+_Avoid_: provider, agent
+
+**Config**:
+The file `config.json`, the single source of truth for non-secret runtime settings such as the fetch interval, classification timing, Filter, AI endpoint, and web bind address. SQLite stores data, not settings.
+_Avoid_: settings table, database settings
+
+**Secrets**:
+The optional file `secrets.json`, holding the AI API key. Environment variables override it. It is never shown in `js config show` or `js status`.
+_Avoid_: config, credentials
+
+**Schedule**:
+The native OS task that runs `js fetch` at `fetch.interval_minutes`. Install, inspect, print, or remove it with `js schedule`.
+_Avoid_: listener, daemon, heartbeat
+
+**Pending warning**:
+The UI notice that Posts are waiting for classification. It tells the user to run `js classify`; the UI never runs classification.
+_Avoid_: Classify button, auto-classify

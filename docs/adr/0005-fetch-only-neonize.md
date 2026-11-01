@@ -1,0 +1,34 @@
+# Use neonize 0.5.2 in fetch-only mode
+
+**Status:** Accepted (updated 2026-11-01)
+
+The v1 WhatsApp client is Python `neonize==0.5.2`, used only by `js auth`, `js channels`, and `js fetch`. There is no live listener, no `MessageEv` handler, no `newsletter_subscribe_live_updates` subscription, no subscription renewal, no heartbeat, and no Node/Baileys sidecar.
+
+## Context
+
+Phase 0 passed against a real WhatsApp Channel on Windows:
+
+- `get_subscribed_newletters()` returned the followed Channel.
+- `get_newsletter_messages()` returned plain text, extended text, and an image caption.
+- `before` paging returned older Posts, and a repeated page produced only duplicates.
+- A deleted/contentless Post with `Message=False` did not crash.
+- `stop()` returned cleanly after a real session.
+
+`newsletter_subscribe_live_updates` provides metadata such as views and reactions, not new Post content. Live delivery of new Channel Posts through `MessageEv` is possible but unproven. The 0.5.2 source has an optional `NewsletterMessage.Message` field and an encoder guard for the deleted-Post panic. Version 0.6.0 is a GitHub tag only and has no PyPI wheel.
+
+## Decision
+
+Pin `neonize==0.5.2` exactly. Fetch only. `js fetch` reads enabled Channels and stores new Posts; `js classify` applies the Filter separately and never imports `neonize`.
+
+Use a separate WhatsApp session database and a single-instance lock. Advance a per-Channel server-ID cursor, including for contentless and duplicate Posts. The native scheduler runs `js fetch`, not classification, at `fetch.interval_minutes`.
+
+## Consequences
+
+- New Posts appear within one schedule interval, not in real time.
+- There is no long-running WhatsApp process and no session concurrency.
+- Fetching does not require a Filter; a missing Filter leaves Posts Pending.
+- Classification can run on demand and does not hold a WhatsApp session.
+- Live metadata is not stored.
+- The tool is read-only and never sends WhatsApp messages.
+- Live delivery can be added later if `MessageEv` proves reliable, without changing the database, classifier, or UI.
+- Older `neonize` versions may panic on deleted/contentless Posts; do not loosen the pin.

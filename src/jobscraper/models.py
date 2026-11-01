@@ -1,0 +1,73 @@
+"""Small application data objects shared by the database and services."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    jid: str
+    name: str
+    subscribers: int = 0
+
+
+@dataclass(frozen=True)
+class FetchedItem:
+    channel_jid: str
+    server_id: int
+    text: str
+    has_message: bool
+
+
+@dataclass(frozen=True)
+class AIResult:
+    match: bool
+    reason: str
+
+
+@dataclass(frozen=True)
+class Counts:
+    pending: int = 0
+    unreviewed: int = 0
+    rejected: int = 0
+    failed: int = 0
+    reviewed: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "pending": self.pending,
+            "unreviewed": self.unreviewed,
+            "rejected": self.rejected,
+            "failed": self.failed,
+            "reviewed": self.reviewed,
+        }
+
+
+@dataclass
+class FetchResult:
+    channels_total: int = 0
+    channels_ok: int = 0
+    channels_failed: int = 0
+    new_posts: int = 0
+    errors: list[str] = field(default_factory=list)
+    skipped: bool = False
+    message: str = ""
+
+
+@dataclass
+class ClassifyResult:
+    total: int = 0
+    matched: int = 0
+    rejected: int = 0
+    failed: int = 0
+    skipped: bool = False
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class StatusData:
+    counts: Counts
+    channels: list[dict]
+    last_fetch: dict | None
+    last_classify: dict | None

@@ -1,0 +1,520 @@
+"""SQLite storage. This module never imports the WhatsApp client."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+from .hashing import post_hash
+from .models import ChannelInfo, Counts, FetchedItem, StatusData
+
+SCHEMA_VERSION = 1
+_TABS = {
+    "unreviewed": "c.status = 'matched' AND p.reviewed_at IS NULL",
+    "rejected": "c.status = 'rejected'",
+    "failed": "c.status = 'failed'",
+    "reviewed": "c.status = 'matched' AND p.reviewed_at IS NOT NULL",
+}
+
+
+class DatabaseError(RuntimeError):
+    """Unexpected database state or operation."""
+
+
+def utc_now() -> int:
+    return int(time.time())
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(
+            str(self.path),
+            timeout=5.0,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA busy_timeout=5000")
+            connection.execute("PRAGMA synchronous=NORMAL")
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield connection
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+            else:
+                connection.execute("COMMIT")
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        schema = (
+            Path(__file__).parent / "migrations" / "001_initial.sql"
+        ).read_text(encoding="utf-8")
+        with self.connection() as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version > SCHEMA_VERSION:
+                raise DatabaseError(
+                    f"database schema version {version} is newer than this program"
+                )
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.executescript(schema)
+            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    # Channels ---------------------------------------------------------
+
+    def sync_channels(self, channels: Iterable[ChannelInfo]) -> None:
+        now = utc_now()
+        with self.transaction() as connection:
+            for channel in channels:
+                connection.execute(
+                    """
+                    INSERT INTO channels(jid, name, created_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(jid) DO UPDATE SET name=excluded.name
+                    """,
+                    (channel.jid, channel.name or channel.jid, now),
+                )
+
+    def list_channels(self) -> list[dict[str, Any]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM channels ORDER BY name COLLATE NOCASE, jid"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def enabled_channels(self) -> list[dict[str, Any]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM channels WHERE enabled=1 "
+                "ORDER BY name COLLATE NOCASE, jid"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def channel_count(self) -> int:
+        with self.connection() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM channels").fetchone()[0])
+
+    def set_channel_enabled(self, jid: str, enabled: bool) -> bool:
+        with self.transaction() as connection:
+            cursor = connection.execute(
+                "UPDATE channels SET enabled=? WHERE jid=?", (1 if enabled else 0, jid)
+            )
+            return cursor.rowcount > 0
+
+    def set_all_channels_enabled(self, enabled: bool) -> int:
+        with self.transaction() as connection:
+            cursor = connection.execute(
+                "UPDATE channels SET enabled=?", (1 if enabled else 0,)
+            )
+            return cursor.rowcount
+
+    def set_channel_error(self, jid: str, error: str | None) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                "UPDATE channels SET last_error=? WHERE jid=?", (error, jid)
+            )
+
+    def touch_channel(self, jid: str, *, fetched_at: int | None = None) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                "UPDATE channels SET last_fetched_at=? WHERE jid=?",
+                (fetched_at or utc_now(), jid),
+            )
+
+    # Posts and fetching ------------------------------------------------
+
+    def save_page(
+        self,
+        channel_jid: str,
+        items: Iterable[FetchedItem],
+        *,
+        fetched_at: int | None = None,
+    ) -> int:
+        """Store one fetched page and advance the Channel cursor.
+
+        A transaction holds the whole page, so a crash cannot leave the cursor
+        ahead of the Posts. Contentless and duplicate items still contribute to
+        the cursor.
+        """
+        rows = list(items)
+        now = fetched_at or utc_now()
+        new_posts = 0
+        max_server_id = 0
+        with self.transaction() as connection:
+            existing_channel = connection.execute(
+                "SELECT 1 FROM channels WHERE jid=?", (channel_jid,)
+            ).fetchone()
+            if existing_channel is None:
+                connection.execute(
+                    "INSERT INTO channels(jid, name, created_at) VALUES (?, ?, ?)",
+                    (channel_jid, channel_jid, now),
+                )
+
+            for item in rows:
+                server_id = int(item.server_id)
+                max_server_id = max(max_server_id, server_id)
+                text = (item.text or "").strip()
+                if not text:
+                    continue
+                digest = post_hash(text)
+                exists = connection.execute(
+                    "SELECT 1 FROM posts WHERE hash=?", (digest,)
+                ).fetchone()
+                if exists is None:
+                    connection.execute(
+                        "INSERT INTO posts(hash, content, first_seen_at) "
+                        "VALUES (?, ?, ?)",
+                        (digest, text, now),
+                    )
+                    connection.execute(
+                        "INSERT INTO classifications(post_hash, status) "
+                        "VALUES (?, 'pending')",
+                        (digest,),
+                    )
+                    new_posts += 1
+                else:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO classifications(post_hash, status) "
+                        "VALUES (?, 'pending')",
+                        (digest,),
+                    )
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO post_channels
+                        (post_hash, channel_jid, server_id, first_seen_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (digest, channel_jid, server_id, now),
+                )
+
+            if max_server_id:
+                connection.execute(
+                    """
+                    UPDATE channels
+                    SET last_server_id=MAX(last_server_id, ?),
+                        last_fetched_at=?,
+                        last_error=NULL
+                    WHERE jid=?
+                    """,
+                    (max_server_id, now, channel_jid),
+                )
+            else:
+                connection.execute(
+                    "UPDATE channels SET last_fetched_at=?, last_error=NULL WHERE jid=?",
+                    (now, channel_jid),
+                )
+        return new_posts
+
+    # Runs --------------------------------------------------------------
+
+    def start_fetch_run(self) -> int:
+        with self.transaction() as connection:
+            cursor = connection.execute(
+                "INSERT INTO fetch_runs(started_at, status) VALUES (?, 'running')",
+                (utc_now(),),
+            )
+            return int(cursor.lastrowid)
+
+    def finish_fetch_run(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        channels_total: int,
+        channels_ok: int,
+        channels_failed: int,
+        new_posts: int,
+        error: str | None = None,
+    ) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                UPDATE fetch_runs
+                SET finished_at=?, status=?, channels_total=?, channels_ok=?,
+                    channels_failed=?, new_posts=?, error=?
+                WHERE id=?
+                """,
+                (
+                    utc_now(),
+                    status,
+                    channels_total,
+                    channels_ok,
+                    channels_failed,
+                    new_posts,
+                    error,
+                    run_id,
+                ),
+            )
+
+    def start_classify_run(self) -> int:
+        with self.transaction() as connection:
+            cursor = connection.execute(
+                "INSERT INTO classify_runs(started_at, status) VALUES (?, 'running')",
+                (utc_now(),),
+            )
+            return int(cursor.lastrowid)
+
+    def finish_classify_run(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        total: int,
+        matched: int,
+        rejected: int,
+        failed: int,
+        error: str | None = None,
+    ) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                UPDATE classify_runs
+                SET finished_at=?, status=?, total=?, matched=?, rejected=?,
+                    failed=?, error=?
+                WHERE id=?
+                """,
+                (utc_now(), status, total, matched, rejected, failed, error, run_id),
+            )
+
+    # Classification ---------------------------------------------------
+
+    def counts(self) -> Counts:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) AS amount FROM classifications GROUP BY status"
+            ).fetchall()
+            reviewed = int(
+                connection.execute(
+                    """
+                    SELECT COUNT(*) FROM classifications c
+                    JOIN posts p ON p.hash=c.post_hash
+                    WHERE c.status='matched' AND p.reviewed_at IS NOT NULL
+                    """
+                ).fetchone()[0]
+            )
+        by_status = {str(row["status"]): int(row["amount"]) for row in rows}
+        matched = by_status.get("matched", 0)
+        return Counts(
+            pending=by_status.get("pending", 0),
+            unreviewed=matched - reviewed,
+            rejected=by_status.get("rejected", 0),
+            failed=by_status.get("failed", 0),
+            reviewed=reviewed,
+        )
+
+    def pending_posts(self, limit: int | None = None) -> list[dict[str, Any]]:
+        sql = """
+            SELECT p.hash, p.content, p.first_seen_at, c.status, c.attempts
+            FROM classifications c
+            JOIN posts p ON p.hash=c.post_hash
+            WHERE c.status IN ('pending', 'failed')
+            ORDER BY p.first_seen_at DESC, p.hash
+        """
+        parameters: tuple[Any, ...] = ()
+        if limit is not None:
+            sql += " LIMIT ?"
+            parameters = (max(1, int(limit)),)
+        with self.connection() as connection:
+            rows = connection.execute(sql, parameters).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_classification(
+        self,
+        digest: str,
+        *,
+        status: str,
+        reason: str | None,
+        mode: str | None,
+        model: str | None,
+        filter_version: int,
+        error: str | None = None,
+        attempts: int = 0,
+    ) -> None:
+        if status not in {"matched", "rejected", "failed"}:
+            raise DatabaseError(f"invalid classification status {status}")
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                UPDATE classifications
+                SET status=?, reason=?, mode=?, model=?, filter_version=?,
+                    error=?, attempts=?, classified_at=?
+                WHERE post_hash=?
+                """,
+                (
+                    status,
+                    reason,
+                    mode,
+                    model,
+                    filter_version,
+                    error,
+                    attempts,
+                    utc_now(),
+                    digest,
+                ),
+            )
+
+    def list_posts(
+        self, tab: str, page: int = 1, per_page: int = 50
+    ) -> dict[str, Any]:
+        if tab not in _TABS:
+            raise DatabaseError(f"unknown tab {tab!r}")
+        page = max(1, int(page))
+        per_page = max(1, min(200, int(per_page)))
+        where = _TABS[tab]
+        with self.connection() as connection:
+            total = int(
+                connection.execute(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM classifications c
+                    JOIN posts p ON p.hash=c.post_hash
+                    WHERE {where}
+                    """
+                ).fetchone()[0]
+            )
+            rows = connection.execute(
+                f"""
+                SELECT p.hash, p.content, p.first_seen_at, p.reviewed_at,
+                       c.status, c.reason, c.error, c.mode, c.model
+                FROM classifications c
+                JOIN posts p ON p.hash=c.post_hash
+                WHERE {where}
+                ORDER BY p.first_seen_at DESC, p.hash
+                LIMIT ? OFFSET ?
+                """,
+                (per_page, (page - 1) * per_page),
+            ).fetchall()
+            posts = []
+            for row in rows:
+                channels = connection.execute(
+                    """
+                    SELECT pc.channel_jid, ch.name
+                    FROM post_channels pc
+                    JOIN channels ch ON ch.jid=pc.channel_jid
+                    WHERE pc.post_hash=?
+                    ORDER BY ch.name COLLATE NOCASE
+                    """,
+                    (row["hash"],),
+                ).fetchall()
+                posts.append(
+                    {
+                        **dict(row),
+                        "channels": [
+                            {"jid": item["channel_jid"], "name": item["name"]}
+                            for item in channels
+                        ],
+                    }
+                )
+        pages = max(1, (total + per_page - 1) // per_page)
+        return {
+            "tab": tab,
+            "page": page,
+            "per_page": per_page,
+            "pages": pages,
+            "total": total,
+            "posts": posts,
+        }
+
+    def review_post(self, digest: str, reviewed: bool) -> tuple[bool, str]:
+        with self.transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT c.status, p.reviewed_at
+                FROM classifications c
+                JOIN posts p ON p.hash=c.post_hash
+                WHERE p.hash=?
+                """,
+                (digest,),
+            ).fetchone()
+            if row is None:
+                return False, "Post not found"
+            if row["status"] != "matched":
+                return False, "Only Matched Posts can be reviewed"
+            if reviewed:
+                cursor = connection.execute(
+                    "UPDATE posts SET reviewed_at=? "
+                    "WHERE hash=? AND reviewed_at IS NULL",
+                    (utc_now(), digest),
+                )
+                if cursor.rowcount == 0:
+                    return False, "Post is already reviewed"
+                return True, "Reviewed"
+            cursor = connection.execute(
+                "UPDATE posts SET reviewed_at=NULL "
+                "WHERE hash=? AND reviewed_at IS NOT NULL",
+                (digest,),
+            )
+            if cursor.rowcount == 0:
+                return False, "Post is not reviewed"
+            return True, "Review undone"
+
+    # Status ------------------------------------------------------------
+
+    def latest_fetch_run(self) -> dict[str, Any] | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM fetch_runs ORDER BY started_at DESC, id DESC LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else None
+
+    def latest_classify_run(self) -> dict[str, Any] | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM classify_runs ORDER BY started_at DESC, id DESC LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else None
+
+    def failed_errors(self, limit: int = 5) -> list[dict[str, Any]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.content, c.error, c.attempts
+                FROM classifications c
+                JOIN posts p ON p.hash=c.post_hash
+                WHERE c.status='failed'
+                ORDER BY c.classified_at DESC, p.hash
+                LIMIT ?
+                """,
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def status_data(self) -> StatusData:
+        return StatusData(
+            counts=self.counts(),
+            channels=self.list_channels(),
+            last_fetch=self.latest_fetch_run(),
+            last_classify=self.latest_classify_run(),
+        )
+
+    def get_app_state(self, key: str) -> str | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT value FROM app_state WHERE key=?", (key,)
+            ).fetchone()
+        return str(row["value"]) if row else None
+
+    def set_app_state(self, key: str, value: str) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO app_state(key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                (key, value),
+            )

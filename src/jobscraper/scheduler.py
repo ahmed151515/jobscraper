@@ -1,0 +1,271 @@
+"""Native scheduler integration for `js schedule`."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from .config import Config
+from .paths import AppPaths
+
+TASK_NAME = "Job Scraper Fetch"
+SYSTEMD_SERVICE = "jobscraper-fetch.service"
+SYSTEMD_TIMER = "jobscraper-fetch.timer"
+
+
+class SchedulerError(RuntimeError):
+    pass
+
+
+def fetch_command(paths: AppPaths) -> tuple[str, list[str]]:
+    data_args = ["--data-dir", str(paths.root)]
+    if getattr(sys, "frozen", False):
+        return str(Path(sys.executable)), [*data_args, "fetch"]
+    executable = Path(sys.executable)
+    if os.name == "nt":
+        pythonw = executable.with_name("pythonw.exe")
+        if pythonw.exists():
+            executable = pythonw
+    return str(executable), ["-m", "jobscraper", *data_args, "fetch"]
+
+
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _powershell(script: str) -> str:
+    executable = shutil.which("powershell") or shutil.which("pwsh")
+    if not executable:
+        raise SchedulerError("PowerShell was not found")
+    result = subprocess.run(
+        [
+            executable,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SchedulerError(
+            (result.stderr or result.stdout or "PowerShell failed").strip()
+        )
+    return result.stdout.strip()
+
+
+def _windows_install_script(paths: AppPaths, interval: int) -> str:
+    executable, arguments = fetch_command(paths)
+    action = (
+        f"$action = New-ScheduledTaskAction -Execute {_ps_quote(executable)}"
+    )
+    if arguments:
+        action += f" -Argument {_ps_quote(' '.join(arguments))}"
+    return "\n".join(
+        [
+            action,
+            "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) "
+            f"-RepetitionInterval (New-TimeSpan -Minutes {int(interval)}) "
+            "-RepetitionDuration (New-TimeSpan -Days 3650)",
+            "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
+            "-MultipleInstances IgnoreNew -Hidden",
+            f"Register-ScheduledTask -TaskName {_ps_quote(TASK_NAME)} "
+            "-Action $action -Trigger $trigger -Settings $settings -Force | Out-Null",
+            "Write-Output 'installed'",
+        ]
+    )
+
+
+def _windows_status_script() -> str:
+    return "\n".join(
+        [
+            f"$task = Get-ScheduledTask -TaskName {_ps_quote(TASK_NAME)} "
+            "-ErrorAction SilentlyContinue",
+            "if ($null -eq $task) { Write-Output 'installed=false'; exit 0 }",
+            f"$info = Get-ScheduledTaskInfo -TaskName {_ps_quote(TASK_NAME)}",
+            f"$xml = Export-ScheduledTask -TaskName {_ps_quote(TASK_NAME)}",
+            "Write-Output 'installed=true'",
+            "Write-Output \"state=$($task.State)\"",
+            "Write-Output \"last_run=$($info.LastRunTime)\"",
+            "Write-Output \"next_run=$($info.NextRunTime)\"",
+            "Write-Output \"last_result=$($info.LastTaskResult)\"",
+            "$match = [regex]::Match($xml, '<Interval>PT(\\d+)M</Interval>')",
+            "if ($match.Success) { Write-Output \"interval_minutes=$($match.Groups[1].Value)\" }",
+        ]
+    )
+
+
+def _windows_print_script(paths: AppPaths, interval: int) -> str:
+    return _windows_install_script(paths, interval)
+
+
+def _windows_remove_script() -> str:
+    return "\n".join(
+        [
+            f"$task = Get-ScheduledTask -TaskName {_ps_quote(TASK_NAME)} "
+            "-ErrorAction SilentlyContinue",
+            "if ($null -eq $task) { Write-Output 'not_installed'; exit 0 }",
+            f"Unregister-ScheduledTask -TaskName {_ps_quote(TASK_NAME)} "
+            "-Confirm:$false -ErrorAction Stop",
+            "Write-Output 'removed'",
+        ]
+    )
+
+
+def _systemd_dir() -> Path:
+    return Path.home() / ".config" / "systemd" / "user"
+
+
+def _systemd_service_text(paths: AppPaths) -> str:
+    executable, arguments = fetch_command(paths)
+    exec_start = " ".join([_systemd_quote(executable), *map(_systemd_quote, arguments)])
+    return "\n".join(
+        [
+            "[Unit]",
+            "Description=Job Scraper Fetch",
+            "After=network-online.target",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            f"WorkingDirectory={_systemd_quote(str(paths.root))}",
+            f"ExecStart={exec_start}",
+            "",
+        ]
+    )
+
+
+def _systemd_timer_text(interval: int) -> str:
+    return "\n".join(
+        [
+            "[Unit]",
+            "Description=Job Scraper Fetch Timer",
+            "",
+            "[Timer]",
+            "OnBootSec=2min",
+            f"OnUnitActiveSec={int(interval)}min",
+            "Persistent=true",
+            "",
+            "[Install]",
+            "WantedBy=timers.target",
+            "",
+        ]
+    )
+
+
+def _systemd_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _run_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
+    executable = shutil.which("systemctl")
+    if not executable:
+        raise SchedulerError("systemctl was not found")
+    return subprocess.run(
+        [executable, "--user", *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def install(paths: AppPaths, config: Config) -> str:
+    interval = config.fetch_interval_minutes
+    if os.name == "nt":
+        _powershell(_windows_install_script(paths, interval))
+        return f"Installed `{TASK_NAME}` every {interval} minutes."
+    if not shutil.which("systemctl"):
+        raise SchedulerError(
+            "systemd is not available. Use the cron line from `js schedule print`."
+        )
+    unit_dir = _systemd_dir()
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    (unit_dir / SYSTEMD_SERVICE).write_text(
+        _systemd_service_text(paths), encoding="utf-8"
+    )
+    (unit_dir / SYSTEMD_TIMER).write_text(
+        _systemd_timer_text(interval), encoding="utf-8"
+    )
+    result = _run_systemctl("daemon-reload")
+    if result.returncode != 0:
+        raise SchedulerError(result.stderr.strip() or "systemctl daemon-reload failed")
+    result = _run_systemctl("enable", "--now", SYSTEMD_TIMER)
+    if result.returncode != 0:
+        raise SchedulerError(result.stderr.strip() or "systemctl enable failed")
+    return f"Installed `{SYSTEMD_TIMER}` every {interval} minutes."
+
+
+def status(paths: AppPaths, config: Config) -> str:
+    interval = config.fetch_interval_minutes
+    if os.name == "nt":
+        output = _powershell(_windows_status_script())
+        lines = [line for line in output.splitlines() if line.strip()]
+        if "installed=false" in lines:
+            return "Schedule: not installed."
+        installed_interval = ""
+        for line in lines:
+            if line.startswith("interval_minutes="):
+                installed_interval = line.split("=", 1)[1]
+        result = ["Schedule: installed", *lines]
+        if installed_interval and installed_interval != str(interval):
+            result.append(
+                f"Mismatch: schedule is {installed_interval} minutes, "
+                f"config is {interval}. Run `js schedule install`."
+            )
+        return "\n".join(result)
+
+    timer = _systemd_dir() / SYSTEMD_TIMER
+    if not timer.exists():
+        return "Schedule: not installed."
+    enabled = _run_systemctl("is-enabled", SYSTEMD_TIMER)
+    active = _run_systemctl("is-active", SYSTEMD_TIMER)
+    return "\n".join(
+        [
+            "Schedule: installed",
+            f"timer={timer}",
+            f"enabled={(enabled.stdout or enabled.stderr).strip()}",
+            f"active={(active.stdout or active.stderr).strip()}",
+            f"config_interval_minutes={interval}",
+        ]
+    )
+
+
+def print_plan(paths: AppPaths, config: Config) -> str:
+    interval = config.fetch_interval_minutes
+    if os.name == "nt":
+        return _windows_print_script(paths, interval)
+    executable, arguments = fetch_command(paths)
+    exec_start = " ".join([_systemd_quote(executable), *map(_systemd_quote, arguments)])
+    return "\n\n".join(
+        [
+            f"# {SYSTEMD_SERVICE}\n{_systemd_service_text(paths)}",
+            f"# {SYSTEMD_TIMER}\n{_systemd_timer_text(interval)}",
+            "# Enable with:\n"
+            "systemctl --user daemon-reload\n"
+            f"systemctl --user enable --now {SYSTEMD_TIMER}",
+            "# Cron alternative:\n"
+            f"*/{interval} * * * * cd {paths.root} && {exec_start}",
+        ]
+    )
+
+
+def remove(paths: AppPaths) -> str:
+    if os.name == "nt":
+        output = _powershell(_windows_remove_script())
+        if "not_installed" in output:
+            return "Schedule: not installed."
+        return "Schedule removed."
+    timer = _systemd_dir() / SYSTEMD_TIMER
+    service = _systemd_dir() / SYSTEMD_SERVICE
+    if not timer.exists() and not service.exists():
+        return "Schedule: not installed."
+    _run_systemctl("disable", "--now", SYSTEMD_TIMER)
+    timer.unlink(missing_ok=True)
+    service.unlink(missing_ok=True)
+    _run_systemctl("daemon-reload")
+    return "Schedule removed."
