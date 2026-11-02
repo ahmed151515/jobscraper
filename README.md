@@ -101,7 +101,8 @@ js --version
 default, and the command that changes it. `js config show` prints raw JSON.
 
 `js fetch` stores Posts and can run classification immediately when
-`classify.when = on_fetch`. Set it to `manual` to leave Posts Pending until you
+`classify.when = on_fetch`. It prints the active Filter mode and whether
+classification will run. Set it to `manual` to leave Posts Pending until you
 run `js classify`. Fetching does not require a Filter; classification does.
 
 ## Schedule

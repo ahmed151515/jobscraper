@@ -516,16 +516,6 @@ def cmd_config(args: argparse.Namespace) -> int:
     raise CliError("unknown config command")
 
 
-def _filter_ready(config: Config) -> bool:
-    if config.filter_mode == "keywords":
-        return bool(effective_keywords(config))
-    return bool(
-        config.filter_ai_prompt.strip()
-        and config.ai_base_url.strip()
-        and config.ai_model.strip()
-    )
-
-
 def cmd_fetch(args: argparse.Namespace) -> int:
     from .classify import run_classify
     from .fetch import run_fetch
@@ -540,15 +530,21 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     if result.skipped or result.channels_total == 0:
         return EXIT_OK
 
-    if not _filter_ready(config):
-        print("Warning: no complete Filter is configured; new Posts stay Pending.")
-        print("Configure a Filter, then run `js classify`.")
-        if config.classify_when != "on_fetch":
-            print("Classification: manual. Run `js classify` when ready.")
+    try:
+        validate_config(config, require_filter=True)
+    except ConfigError as exc:
+        print(f"Classification: {config.filter_mode} skipped - {exc}")
+        print("New Posts stay Pending.")
         return EXIT_OK
+
     if config.classify_when != "on_fetch":
-        print("Classification: manual. Run `js classify` when ready.")
+        print(
+            f"Classification: {config.filter_mode}, manual. "
+            "Run `js classify` when ready."
+        )
         return EXIT_OK
+
+    print(f"Classification: {config.filter_mode}, on_fetch.")
     progress = _ClassifyProgress()
     try:
         classified = run_classify(paths, config, db, progress=progress)
@@ -613,7 +609,7 @@ Typical first run:
   js auth                     link WhatsApp; scan the terminal QR
   js channels                 choose Channels (arrow keys, space, enter)
   js filter set --include "backend,full stack"
-  js fetch                    fetch new Posts (and classify, by default)
+  js fetch                    fetch new Posts; classify when configured
   js ui                       open the review page in a browser
 
 Everyday:
@@ -757,8 +753,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="fetch new Channel Posts",
         description=(
             "Connect to WhatsApp, read enabled Channels, and store new Posts. "
-            "Works without a Filter: Posts stay Pending. When classify.when is "
-            "on_fetch (default), classification runs right after fetching."
+            "Prints the active Filter mode. Works without a complete Filter: "
+            "Posts stay Pending. Classification runs only when classify.when "
+            "is on_fetch (default) and the Filter is complete."
         ),
     )
     fetch.set_defaults(func=cmd_fetch)

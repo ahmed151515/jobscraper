@@ -23,7 +23,7 @@ def test_no_command_prints_full_help(capsys):
     assert "Data lives in .jobscraper/" in out
 
 
-def test_fetch_manual_without_filter_warns(app_paths, config, monkeypatch, capsys):
+def test_fetch_skips_incomplete_filter_with_reason(app_paths, config, monkeypatch, capsys):
     config.classify_when = "manual"
     save_config(app_paths, config)
     monkeypatch.setattr(
@@ -39,9 +39,84 @@ def test_fetch_manual_without_filter_warns(app_paths, config, monkeypatch, capsy
     out = capsys.readouterr().out
 
     assert code == 0
-    assert "no complete Filter" in out
-    assert "Pending" in out
-    assert "Classification: manual" in out
+    assert "Classification: keywords skipped" in out
+    assert "Keyword mode needs at least one keyword" in out
+    assert "New Posts stay Pending." in out
+
+
+def test_fetch_reports_manual_classification(app_paths, config, monkeypatch, capsys):
+    from jobscraper.config import set_filter_keywords
+
+    config.classify_when = "manual"
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.fetch.run_fetch",
+        lambda paths, cfg, db: FetchResult(
+            channels_total=1,
+            channels_ok=1,
+            new_posts=1,
+        ),
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "fetch"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Classification: keywords, manual." in out
+    assert "js classify" in out
+
+
+def test_fetch_reports_incomplete_ai_filter(app_paths, config, monkeypatch, capsys):
+    config.filter_mode = "ai"
+    config.filter_ai_prompt = ""
+    config.ai_model = "local"
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.fetch.run_fetch",
+        lambda paths, cfg, db: FetchResult(
+            channels_total=1,
+            channels_ok=1,
+            new_posts=1,
+        ),
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "fetch"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Classification: ai skipped" in out
+    assert "AI mode needs a prompt" in out
+
+
+def test_fetch_reports_keywords_on_fetch(app_paths, config, monkeypatch, capsys):
+    from jobscraper.config import set_filter_keywords
+    from jobscraper.models import ClassifyResult
+
+    config.classify_when = "on_fetch"
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.fetch.run_fetch",
+        lambda paths, cfg, db: FetchResult(
+            channels_total=1,
+            channels_ok=1,
+            new_posts=1,
+        ),
+    )
+    monkeypatch.setattr(
+        "jobscraper.classify.run_classify",
+        lambda paths, cfg, db, progress=None: ClassifyResult(
+            total=1, matched=1, message="Classified 1: 1 matched."
+        ),
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "fetch"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Classification: keywords, on_fetch." in out
+    assert "Classified 1" in out
 
 
 def test_config_set_api_key_uses_environment(app_paths, config, monkeypatch):
