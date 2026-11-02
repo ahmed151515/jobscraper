@@ -15,7 +15,13 @@ def _when(value: int | None) -> str:
     return datetime.fromtimestamp(int(value)).astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def render_status(paths: AppPaths, config: Config, db: Database) -> str:
+def render_status(
+    paths: AppPaths,
+    config: Config,
+    db: Database,
+    *,
+    schedule: str | None = None,
+) -> str:
     data = db.status_data()
     counts = data.counts
     lines = [
@@ -40,6 +46,12 @@ def render_status(paths: AppPaths, config: Config, db: Database) -> str:
         [
             f"Classify when: {config.classify_when}",
             f"Schedule interval: {config.fetch_interval_minutes} minutes",
+        ]
+    )
+    if schedule:
+        lines.extend(["", schedule])
+    lines.extend(
+        [
             "",
             f"Pending: {counts.pending}",
             f"Unreviewed: {counts.unreviewed}",

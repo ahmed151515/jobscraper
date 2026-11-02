@@ -1,6 +1,19 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from jobscraper import paths as paths_module
+
+
+def _git():
+    executable = shutil.which("git")
+    if executable is None:
+        pytest.skip("git is not installed")
+    return executable
 
 
 def _project(tmp_path):
@@ -80,19 +93,69 @@ def test_legacy_import_ignores_non_project_folder(tmp_path, monkeypatch):
     assert not (created.root / "whatsapp-session.db").exists()
 
 
-def test_git_ignore_check_probes_a_file_inside_target(tmp_path, monkeypatch):
-    from types import SimpleNamespace
+def test_legacy_import_without_session_copies_config_and_data(
+    tmp_path, monkeypatch
+):
+    project = _project(tmp_path)
+    legacy = _legacy(tmp_path)
+    (legacy / "whatsapp-session.db").unlink()
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
 
-    captured: dict[str, list[str]] = {}
+    created = paths_module.AppPaths.create()
 
-    def fake_run(args, **kwargs):
-        captured["args"] = args
-        return SimpleNamespace(returncode=0)
+    assert (created.root / "config.json").read_text(encoding="utf-8") == "legacy"
+    assert (created.root / "data.db").read_bytes() == b"legacy-data"
+    assert not (created.root / "whatsapp-session.db").exists()
 
-    monkeypatch.setattr(paths_module, "_git_worktree", lambda base: base)
-    monkeypatch.setattr(paths_module.subprocess, "run", fake_run)
 
-    ignored = paths_module._git_ignores(tmp_path, tmp_path / ".jobscraper")
+def test_legacy_import_copies_session_last(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    legacy = _legacy(tmp_path)
+    copied: list[str] = []
+    real_copy = paths_module.shutil.copy2
 
-    assert ignored is True
-    assert captured["args"][-1].endswith("whatsapp-session.db")
+    def record(source, target):
+        copied.append(Path(source).name)
+        real_copy(source, target)
+
+    monkeypatch.setattr(paths_module.shutil, "copy2", record)
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    paths_module.AppPaths.create()
+
+    assert copied[-1] == "whatsapp-session.db"
+
+
+def test_legacy_import_skips_when_only_child_file_is_ignored(
+    tmp_path, monkeypatch
+):
+    project = _project(tmp_path)
+    subprocess.run([_git(), "-C", str(project), "init", "-q"], check=True)
+    (project / ".gitignore").write_text(
+        "whatsapp-session.db\n", encoding="utf-8"
+    )
+    legacy = _legacy(tmp_path)
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    created = paths_module.AppPaths.create()
+
+    assert not (created.root / "config.json").exists()
+    assert not (created.root / "whatsapp-session.db").exists()
+
+
+def test_legacy_import_runs_when_data_directory_is_ignored(
+    tmp_path, monkeypatch
+):
+    project = _project(tmp_path)
+    subprocess.run([_git(), "-C", str(project), "init", "-q"], check=True)
+    (project / ".gitignore").write_text(".jobscraper/\n", encoding="utf-8")
+    legacy = _legacy(tmp_path)
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    created = paths_module.AppPaths.create()
+
+    assert (created.root / "whatsapp-session.db").read_bytes() == b"session"

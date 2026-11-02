@@ -23,6 +23,38 @@ def test_no_command_prints_full_help(capsys):
     assert "Data lives in .jobscraper/" in out
 
 
+def test_ui_does_not_import_legacy(tmp_path, monkeypatch):
+    from jobscraper import paths as paths_module
+    from jobscraper.config import load_config
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".git").mkdir()
+    paths = paths_module.AppPaths.create(project / ".jobscraper").ensure()
+    load_config(paths, create=True)
+
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "whatsapp-session.db").write_bytes(b"session")
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("ui started a subprocess")
+
+    monkeypatch.setattr(paths_module.subprocess, "run", fail)
+    served = []
+    monkeypatch.setattr(
+        "jobscraper.web.app.serve",
+        lambda paths, config, **kwargs: served.append((paths, config, kwargs)),
+    )
+
+    code = main(["ui"])
+
+    assert code == 0
+    assert served
+
+
 def test_fetch_skips_incomplete_filter_with_reason(app_paths, config, monkeypatch, capsys):
     config.classify_when = "on_fetch"
     save_config(app_paths, config)
@@ -63,6 +95,8 @@ def test_fetch_manual_with_incomplete_filter_reports_manual(
 
     assert code == 0
     assert "Classification: keywords, manual." in out
+    assert "Warning: Keyword mode needs at least one keyword" in out
+    assert "New Posts stay Pending." in out
     assert "skipped" not in out
 
 
@@ -151,6 +185,34 @@ def test_config_set_api_key_uses_environment(app_paths, config, monkeypatch):
 
     assert code == 0
     assert load_secrets(app_paths)["ai_api_key"] == "env-key"
+
+
+def test_channels_text_fallback_lists_before_prompt(
+    app_paths, monkeypatch, capsys
+):
+    from jobscraper.models import ChannelInfo
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            return self
+
+        def stop(self):
+            pass
+
+        def list_channels(self):
+            return [ChannelInfo("a@newsletter", "A")]
+
+    monkeypatch.setattr("jobscraper.whatsapp.WhatsAppSession", FakeSession)
+    monkeypatch.setattr("sys.stdin", io.StringIO("1\n"))
+
+    code = main(["--data-dir", str(app_paths.root), "channels"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert out.index("1. A (") < out.index("Channels to toggle")
 
 
 def test_channel_checkbox_marks_enabled_channels(monkeypatch):
@@ -274,6 +336,10 @@ def test_config_without_subcommand_explains_settings(app_paths, capsys):
     assert "filter.mode = keywords" in out
     assert "ai.api_key" in out
     assert "js config set fetch.interval_minutes 30" in out
+    assert "default on_fetch" in out
+    assert "default keywords" in out
+    assert "default http://127.0.0.1:11434/v1" in out
+    assert "default 127.0.0.1" in out
 
 
 def test_config_help_subcommand_explains_settings(app_paths, capsys):
@@ -285,7 +351,7 @@ def test_config_help_subcommand_explains_settings(app_paths, capsys):
     assert "Range 1-65535" in out
 
 
-def test_config_show_prints_raw_json(app_paths, capsys):
+def test_config_show_prints_effective_json(app_paths, capsys):
     code = main(["--data-dir", str(app_paths.root), "config", "show"])
     out = capsys.readouterr().out
 
@@ -314,6 +380,37 @@ def test_filter_without_subcommand_shows_filter(app_paths, config, capsys):
 
     assert code == 0
     assert "Mode: keywords" in out
+
+
+def test_status_shows_scheduler_state(app_paths, config, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, config: "Schedule: installed\ninterval_minutes=60",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "status"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Schedule: installed" in out
+    assert "interval_minutes=60" in out
+
+
+def test_status_survives_scheduler_error(app_paths, config, monkeypatch, capsys):
+    from jobscraper.scheduler import SchedulerError
+
+    def fail(paths, config):
+        raise SchedulerError("PowerShell was not found")
+
+    monkeypatch.setattr("jobscraper.cli.schedule_status", fail)
+
+    code = main(["--data-dir", str(app_paths.root), "status"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Schedule: unavailable" in out
+    assert "PowerShell was not found" in out
+    assert "Pending:" in out
 
 
 def test_schedule_without_subcommand_shows_status(app_paths, config, monkeypatch, capsys):

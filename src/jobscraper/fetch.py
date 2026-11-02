@@ -87,13 +87,32 @@ def _fetch_whatsapp(
             name = str(channel["name"])
             cursor = int(channel.get("last_server_id", 0) or 0)
             try:
-                items = _collect_pages(session, jid, cursor)
-                new_count = db.save_page(jid, items)
-                result.new_posts += new_count
+                max_server_id = cursor
+                saved_page = False
+                channel_new = 0
+
+                def persist_page(page: list) -> None:
+                    nonlocal max_server_id, saved_page, channel_new
+                    count = db.save_page(jid, page, advance_cursor=False)
+                    result.new_posts += count
+                    channel_new += count
+                    saved_page = True
+                    if page:
+                        max_server_id = max(
+                            max_server_id,
+                            max(int(item.server_id) for item in page),
+                        )
+
+                items = _collect_pages(
+                    session, jid, cursor, on_page=persist_page
+                )
+                if not saved_page:
+                    db.save_page(jid, [], advance_cursor=False)
+                db.advance_channel_cursor(jid, max_server_id)
                 result.channels_ok += 1
                 print(
                     f"[{index + 1}/{len(channels)}] {name}: "
-                    f"{new_count} new, {len(items)} fetched"
+                    f"{channel_new} new, {len(items)} fetched"
                 )
                 if index + 1 < len(channels):
                     time.sleep(CHANNEL_DELAY_SECONDS)
@@ -145,13 +164,18 @@ def _fetch_whatsapp(
 
 
 def _collect_pages(
-    session: WhatsAppSession, channel_jid: str, cursor: int
+    session: WhatsAppSession,
+    channel_jid: str,
+    cursor: int,
+    *,
+    on_page: Callable[[list], None] | None = None,
 ) -> list:
-    """Collect pages before writing anything.
+    """Collect pages, optionally persisting each page as it arrives.
 
     The first fetch stores only the latest page. Later fetches page backwards
-    until the stored cursor is reached. Collecting first means a later page
-    error cannot advance the cursor past unseen Posts.
+    until the stored cursor is reached. ``on_page`` runs before the next page is
+    fetched, so a later page error cannot discard an earlier saved page. The
+    caller advances the cursor only after every page is stored.
     """
     collected = []
     before = 0
@@ -162,6 +186,8 @@ def _collect_pages(
         if not items:
             break
         collected.extend(items)
+        if on_page is not None:
+            on_page(items)
         minimum = min(int(item.server_id) for item in items)
         if cursor == 0:
             # Initial backfill is intentionally one page.

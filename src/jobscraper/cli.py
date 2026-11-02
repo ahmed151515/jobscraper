@@ -64,8 +64,13 @@ def _exclusive_lock(path: Path, message: str) -> Iterator[None]:
             lock.release()
 
 
-def _paths_and_config(args: argparse.Namespace, *, create: bool = False) -> tuple[AppPaths, Config]:
-    paths = AppPaths.create(args.data_dir).ensure()
+def _paths_and_config(
+    args: argparse.Namespace,
+    *,
+    create: bool = False,
+    import_legacy: bool = True,
+) -> tuple[AppPaths, Config]:
+    paths = AppPaths.create(args.data_dir, import_legacy=import_legacy).ensure()
     setup_logging(paths, verbose=bool(getattr(args, "verbose", False)))
     config = load_config(paths, create=create)
     return paths, config
@@ -261,6 +266,8 @@ def _channel_picker(channels: list[dict]) -> list[dict] | None:
 
 def _toggle_channels_text(channels: list[dict], db: Database) -> int:
     """Fallback for non-interactive stdin."""
+    for index, channel in enumerate(channels, 1):
+        print(_channel_line(index, channel))
     print("Toggle with numbers: comma-separated. Prefix a number with '-' to disable.")
     raw = input("Channels to toggle (Enter keeps current): ").strip()
     changed = 0
@@ -405,7 +412,7 @@ def _config_reference(paths: AppPaths, config: Config) -> str:
         "How to edit",
         "  js config set KEY VALUE      set one setting (validated before saving)",
         "  js config edit               open config.json in your editor",
-        "  js config show               print raw config.json",
+        "  js config show               print effective settings as JSON",
         "  js config validate           check config.json",
         "  js config path               print the config file path",
         "  js config set ai.api_key -   read the AI key from stdin",
@@ -424,38 +431,38 @@ def _config_reference(paths: AppPaths, config: Config) -> str:
         "    Apply:  js schedule install",
         "",
         f"  classify.when = {config.classify_when}",
-        "    on_fetch: js fetch classifies new Posts automatically.",
-        "    manual:   new Posts stay Pending until js classify.",
+        "    default on_fetch. on_fetch: js fetch classifies new Posts automatically.",
+        "    manual: new Posts stay Pending until js classify.",
         "    Change: js config set classify.when manual",
         "",
         f"  filter.mode = {config.filter_mode}",
-        "    keywords: any keyword match. ai: ask the AI endpoint.",
+        "    default keywords. keywords: any keyword match; ai: ask the AI endpoint.",
         "    The two modes are exclusive.",
         "    Change: js filter mode ai",
         "",
         f"  filter.keywords = {keywords}",
-        "    Include-only list; case-insensitive whole-word matches.",
+        "    Include-only list; case-insensitive whole-word matches. Default empty.",
         '    Change: js filter set --include "backend,full stack"',
         "",
         f"  filter.ai_prompt = {prompt}",
-        "    Criteria sent to the AI model in AI mode.",
+        "    Criteria sent to the AI model in AI mode. Default empty.",
         "    Change: js filter ai --edit",
         "",
         f"  ai.base_url = {config.ai_base_url}",
-        "    OpenAI-compatible endpoint. Required in AI mode.",
+        "    default http://127.0.0.1:11434/v1. OpenAI-compatible endpoint. Required in AI mode.",
         "    Change: js config set ai.base_url http://127.0.0.1:11434/v1",
         "",
         f"  ai.model = {config.ai_model or '(empty)'}",
-        "    Model ID for the endpoint. Required in AI mode.",
+        "    Model ID for the endpoint. Default empty; required in AI mode.",
         "    Change: js config set ai.model qwen2.5:7b",
         "",
         f"  ai.api_key = {api_key}",
-        "    Stored in secrets.json, never in config.json.",
+        "    Stored in secrets.json, never in config.json. Default not set.",
         "    Change: js config set ai.api_key -",
         "    Env:    JOBSCRAPER_AI_API_KEY overrides the saved key.",
         "",
         f"  web.host = {config.web_host}",
-        "    Address for js ui. Keep 127.0.0.1 for local-only access.",
+        "    default 127.0.0.1. Address for js ui. Keep local-only access.",
         "    Change: js config set web.host 127.0.0.1",
         "",
         f"  web.port = {config.web_port}",
@@ -535,6 +542,11 @@ def cmd_fetch(args: argparse.Namespace) -> int:
             f"Classification: {config.filter_mode}, manual. "
             "Run `js classify` when ready."
         )
+        try:
+            validate_config(config, require_filter=True)
+        except ConfigError as exc:
+            print(f"Warning: {exc}")
+            print("New Posts stay Pending.")
         return EXIT_OK
 
     try:
@@ -589,7 +601,7 @@ def cmd_schedule(args: argparse.Namespace) -> int:
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
-    paths, config = _paths_and_config(args)
+    paths, config = _paths_and_config(args, import_legacy=False)
     from .web.app import serve
 
     serve(paths, config, host=args.host, port=args.port)
@@ -599,7 +611,11 @@ def cmd_ui(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args)
     db = _db(paths)
-    print(render_status(paths, config, db))
+    try:
+        schedule_text = schedule_status(paths, config)
+    except (SchedulerError, OSError) as exc:
+        schedule_text = f"Schedule: unavailable ({exc})"
+    print(render_status(paths, config, db, schedule=schedule_text))
     return EXIT_OK
 
 
@@ -742,7 +758,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     config_set.add_argument("key", help="dotted setting name")
     config_set.add_argument("value", nargs="?", help="value; use '-' to read ai.api_key from stdin")
-    config_sub.add_parser("show", help="print config.json (secrets hidden)")
+    config_sub.add_parser(
+        "show", help="print effective settings as JSON (secrets hidden)"
+    )
     config_sub.add_parser("validate", help="check config.json")
     config_sub.add_parser("edit", help="edit config.json in your editor")
     config_sub.add_parser("path", help="print the config file path")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from filelock import FileLock
+
 from jobscraper.ai import AIError
 from jobscraper.classify import run_classify
 from jobscraper.config import save_config, set_filter_keywords, set_filter_mode, set_filter_prompt
@@ -112,3 +114,16 @@ def test_ai_failure_retries(app_paths, config, db):
     assert result.failed == 2
     assert db.counts().failed == 2
     assert all(post["attempts"] == 1 for post in db.pending_posts())
+
+
+def test_classify_skips_when_lock_is_held(app_paths, config, db):
+    _seed(db)
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+
+    with FileLock(str(app_paths.lock("classify.lock"))):
+        result = run_classify(app_paths, config, db)
+
+    assert result.skipped is True
+    assert "already running" in result.message
+    assert db.counts().pending == 2

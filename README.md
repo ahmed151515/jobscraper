@@ -98,7 +98,8 @@ js --version
 ```
 
 `js config` with no subcommand explains every setting, its allowed values, its
-default, and the command that changes it. `js config show` prints raw JSON.
+default, and the command that changes it. `js config show` prints the effective
+settings as JSON.
 
 `js fetch` stores Posts and can run classification immediately when
 `classify.when = on_fetch`. It prints the active Filter mode and whether
@@ -155,7 +156,8 @@ Back up `config.json` and `data.db`. Do not copy `whatsapp-session.db` or
 
 ## Status and UI
 
-`js status` shows counts, last runs, Channel cursors, and errors.
+`js status` shows counts, last runs, Channel cursors, errors, and the installed
+scheduler state.
 
 `js ui` serves a local review page on `127.0.0.1:8765` by default. Tabs:
 Unreviewed, Rejected, Failed, Reviewed. Pending Posts are shown as a count and a

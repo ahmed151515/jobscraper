@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -243,8 +242,13 @@ def status(paths: AppPaths, config: Config) -> str:
         r"^OnUnitActiveSec=(\d+)min\s*$", timer_text, re.MULTILINE
     )
     installed_interval = match.group(1) if match else "unknown"
-    executable, arguments = fetch_command(paths)
-    command = shlex.join([executable, *arguments])
+    service = _systemd_dir() / SYSTEMD_SERVICE
+    command = "unknown"
+    if service.exists():
+        service_text = service.read_text(encoding="utf-8")
+        match = re.search(r"^ExecStart=(.*)$", service_text, re.MULTILINE)
+        if match:
+            command = match.group(1).strip()
     result = [
         "Schedule: installed",
         f"timer={timer}",

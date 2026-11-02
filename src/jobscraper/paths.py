@@ -33,33 +33,49 @@ def _git_worktree(base: Path) -> Path | None:
 
 
 def _git_ignores(base: Path, target: Path) -> bool:
-    """True when target is ignored, or when base is outside a Git worktree.
+    """True when the target directory is ignored, or base is outside Git.
 
     A false result means the import must not copy the WhatsApp session or
-    secrets.json, so they cannot be committed by accident.
+    secrets.json, so they cannot be committed by accident. The target is
+    created briefly because a trailing-slash pattern such as `.jobscraper/`
+    only matches a directory that exists.
     """
     if _git_worktree(base) is None:
         return True
-    # Probe a child path: a trailing-slash .gitignore pattern such as
-    # `.jobscraper/` does not match the directory until it exists, but it
-    # does match files beneath it.
-    probe = target / "whatsapp-session.db"
+    created = False
+    if not target.exists():
+        try:
+            target.mkdir(parents=True)
+            created = True
+        except OSError:
+            return False
     try:
         result = subprocess.run(
-            ["git", "-C", str(base), "check-ignore", "-q", "--", str(probe)],
+            ["git", "-C", str(base), "check-ignore", "-q", "--", str(target)],
             capture_output=True,
             text=True,
         )
     except OSError:
         return False
+    finally:
+        if created:
+            try:
+                target.rmdir()
+            except OSError:
+                pass
     return result.returncode == 0
 
 
 def _copy_missing(legacy: Path, root: Path) -> None:
-    """Copy legacy files that do not exist yet. Never overwrite."""
-    for source in legacy.rglob("*"):
-        if not source.is_file():
-            continue
+    """Copy legacy files that do not exist yet. Never overwrite.
+
+    The WhatsApp session is copied last. An interrupted import therefore
+    leaves no session behind, so the next run retries instead of treating a
+    partial copy as complete.
+    """
+    files = [source for source in legacy.rglob("*") if source.is_file()]
+    files.sort(key=lambda source: source.name == "whatsapp-session.db")
+    for source in files:
         target = root / source.relative_to(legacy)
         if target.exists():
             continue
@@ -78,14 +94,12 @@ def _import_legacy(root: Path) -> None:
     base = root.parent
     if not any((base / marker).exists() for marker in _IMPORT_MARKERS):
         return
-    if not _git_ignores(base, root):
-        return
     legacy = _legacy_data_root()
     if legacy is None or legacy == root or not legacy.is_dir():
         return
     if (root / "whatsapp-session.db").exists():
         return
-    if not (legacy / "whatsapp-session.db").exists():
+    if not _git_ignores(base, root):
         return
     try:
         _copy_missing(legacy, root)
@@ -111,10 +125,19 @@ class AppPaths:
     root: Path
 
     @classmethod
-    def create(cls, override: str | os.PathLike[str] | None = None) -> "AppPaths":
+    def create(
+        cls,
+        override: str | os.PathLike[str] | None = None,
+        *,
+        import_legacy: bool = True,
+    ) -> "AppPaths":
         root = Path(override).expanduser() if override else default_data_root()
         root = root.resolve()
-        if override is None and not os.environ.get("JOBSCRAPER_DATA_DIR"):
+        if (
+            import_legacy
+            and override is None
+            and not os.environ.get("JOBSCRAPER_DATA_DIR")
+        ):
             _import_legacy(root)
         return cls(root=root)
 

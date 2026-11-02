@@ -2,7 +2,7 @@
 
 Version 1.5 - 2026-11-01
 
-Status: Phase 0 PASSED on 2026-10-28 against a real Channel; see `docs/probe-results.md`. Design revised to split fetch from classify, move runtime settings to `config.json`, and add scheduler install/status/remove. Core implementation is complete: CLI, config, SQLite, auth/channels, fetch, keyword/AI classification, local UI, native schedule install/status/print/remove, real WhatsApp test, 30 passing tests, and a Windows PyInstaller one-directory build. Remaining: Linux/installer/CI packaging and final cleanup.
+Status: Phase 0 PASSED on 2026-10-28 against a real Channel; see `docs/probe-results.md`. Design revised to split fetch from classify, move runtime settings to `config.json`, and add scheduler install/status/remove. Core implementation is complete: CLI, config, SQLite, auth/channels, fetch, keyword/AI classification, local UI, native schedule install/status/print/remove, real WhatsApp test, 81 passing tests, and a Windows PyInstaller one-directory build. Remaining: Linux/installer/CI packaging and final cleanup.
 
 This revision supersedes v1.4. The `js sync` command is removed. Collection is `js fetch`; classification is `js classify`. `js fetch` classifies only when `classify.when = on_fetch`. The UI never classifies.
 

@@ -27,3 +27,5 @@ def test_home_always_shows_pending_count(db, config):
         thread.join()
 
     assert "Pending: 0" in html
+    assert "Run js classify in a terminal." in html
+    assert "Run `js classify`" not in html

@@ -115,6 +115,10 @@ def test_linux_status_reports_interval_mismatch(tmp_path, monkeypatch):
         "[Timer]\nOnUnitActiveSec=30min\n",
         encoding="utf-8",
     )
+    (unit_dir / scheduler.SYSTEMD_SERVICE).write_text(
+        '[Service]\nExecStart="/old/js" "--data-dir" "/old/data" "fetch"\n',
+        encoding="utf-8",
+    )
 
     def fake_systemctl(*args: str):
         return subprocess.CompletedProcess(
@@ -131,8 +135,64 @@ def test_linux_status_reports_interval_mismatch(tmp_path, monkeypatch):
     assert "interval_minutes=30" in output
     assert "config_interval_minutes=15" in output
     assert "command=" in output
-    assert scheduler.fetch_command(paths)[0] in output
+    assert (
+        'command="/old/js" "--data-dir" "/old/data" "fetch"' in output
+    )
+    assert scheduler.fetch_command(paths)[0] not in output
     assert (
         "Config says 15 minutes; installed task uses 30. "
         "Run `js schedule install`."
     ) in output
+
+
+def test_linux_remove_deletes_units(tmp_path, monkeypatch):
+    paths = AppPaths.create(tmp_path / "data dir").ensure()
+    unit_dir = tmp_path / "systemd"
+    unit_dir.mkdir()
+    timer = unit_dir / scheduler.SYSTEMD_TIMER
+    service = unit_dir / scheduler.SYSTEMD_SERVICE
+    timer.write_text("[Timer]\n", encoding="utf-8")
+    service.write_text("[Service]\n", encoding="utf-8")
+    calls: list[tuple[str, ...]] = []
+
+    def fake_systemctl(*args: str):
+        calls.append(args)
+        return subprocess.CompletedProcess(list(args), 0, stdout="", stderr="")
+
+    monkeypatch.setattr(scheduler, "_systemd_dir", lambda: unit_dir)
+    monkeypatch.setattr(scheduler, "_run_systemctl", fake_systemctl)
+    monkeypatch.setattr(scheduler, "os", SimpleNamespace(name="posix"))
+
+    output = scheduler.remove(paths)
+
+    assert output == "Schedule removed."
+    assert not timer.exists()
+    assert not service.exists()
+    assert ("disable", "--now", scheduler.SYSTEMD_TIMER) in calls
+    assert ("daemon-reload",) in calls
+
+
+def test_linux_remove_reports_not_installed(tmp_path, monkeypatch):
+    paths = AppPaths.create(tmp_path / "data dir").ensure()
+    monkeypatch.setattr(scheduler, "_systemd_dir", lambda: tmp_path / "missing")
+    monkeypatch.setattr(scheduler, "os", SimpleNamespace(name="posix"))
+
+    assert scheduler.remove(paths) == "Schedule: not installed."
+
+
+@windows_only
+def test_windows_remove_reports_removed(tmp_path, monkeypatch):
+    paths = AppPaths.create(tmp_path / "data dir").ensure()
+    monkeypatch.setattr(scheduler, "_powershell", lambda script: "removed")
+
+    assert scheduler.remove(paths) == "Schedule removed."
+
+
+@windows_only
+def test_windows_remove_reports_not_installed(tmp_path, monkeypatch):
+    paths = AppPaths.create(tmp_path / "data dir").ensure()
+    monkeypatch.setattr(
+        scheduler, "_powershell", lambda script: "not_installed"
+    )
+
+    assert scheduler.remove(paths) == "Schedule: not installed."

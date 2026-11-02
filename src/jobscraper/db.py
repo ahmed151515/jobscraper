@@ -144,12 +144,15 @@ class Database:
         items: Iterable[FetchedItem],
         *,
         fetched_at: int | None = None,
+        advance_cursor: bool = True,
     ) -> int:
-        """Store one fetched page and advance the Channel cursor.
+        """Store one fetched page and optionally advance the Channel cursor.
 
         A transaction holds the whole page, so a crash cannot leave the cursor
         ahead of the Posts. Contentless, duplicate, and already-seen items still
-        contribute to the cursor.
+        contribute to the cursor. Callers that fetch multiple pages pass
+        ``advance_cursor=False`` and advance the cursor only after every page
+        has been stored; this keeps the cursor below pages that were not saved.
         """
         rows = list(items)
         now = fetched_at or utc_now()
@@ -207,7 +210,7 @@ class Database:
                     (digest, channel_jid, server_id, now),
                 )
 
-            if max_server_id:
+            if max_server_id and advance_cursor:
                 connection.execute(
                     """
                     UPDATE channels
@@ -224,6 +227,20 @@ class Database:
                     (now, channel_jid),
                 )
         return new_posts
+
+    def advance_channel_cursor(self, channel_jid: str, server_id: int) -> None:
+        """Advance a Channel cursor after all fetched pages are stored."""
+        if server_id <= 0:
+            return
+        with self.transaction() as connection:
+            connection.execute(
+                """
+                UPDATE channels
+                SET last_server_id=MAX(last_server_id, ?)
+                WHERE jid=?
+                """,
+                (int(server_id), channel_jid),
+            )
 
     # Runs --------------------------------------------------------------
 

@@ -102,7 +102,7 @@ async function loadCounts() {
   }
   const n = counts.pending ?? 0;
   pending.hidden = n === 0;
-  pending.textContent = n + ' Posts are waiting for classification. Run `js classify` in a terminal.';
+  pending.textContent = n + ' Posts are waiting for classification. Run js classify in a terminal.';
   statusEl.textContent = 'Pending: ' + n;
 }
 
