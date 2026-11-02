@@ -148,8 +148,8 @@ class Database:
         """Store one fetched page and advance the Channel cursor.
 
         A transaction holds the whole page, so a crash cannot leave the cursor
-        ahead of the Posts. Contentless and duplicate items still contribute to
-        the cursor.
+        ahead of the Posts. Contentless, duplicate, and already-seen items still
+        contribute to the cursor.
         """
         rows = list(items)
         now = fetched_at or utc_now()
@@ -157,17 +157,22 @@ class Database:
         max_server_id = 0
         with self.transaction() as connection:
             existing_channel = connection.execute(
-                "SELECT 1 FROM channels WHERE jid=?", (channel_jid,)
+                "SELECT last_server_id FROM channels WHERE jid=?", (channel_jid,)
             ).fetchone()
             if existing_channel is None:
                 connection.execute(
                     "INSERT INTO channels(jid, name, created_at) VALUES (?, ?, ?)",
                     (channel_jid, channel_jid, now),
                 )
+                cursor = 0
+            else:
+                cursor = int(existing_channel[0] or 0)
 
             for item in rows:
                 server_id = int(item.server_id)
                 max_server_id = max(max_server_id, server_id)
+                if server_id <= cursor:
+                    continue
                 text = (item.text or "").strip()
                 if not text:
                     continue

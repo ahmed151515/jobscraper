@@ -15,7 +15,7 @@ from ..paths import AppPaths
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _html() -> str:
+def _html(pending: int) -> str:
     return r"""<!doctype html>
 <html lang="en">
 <head>
@@ -56,7 +56,7 @@ footer { margin-top:32px; color:var(--muted); font-size:.8rem; }
 <main>
 <header>
   <h1>Job Scraper</h1>
-  <span class="muted" id="status">Loading...</span>
+  <span class="muted" id="status">__PENDING_LABEL__</span>
 </header>
 <div class="pending" id="pending" hidden></div>
 <nav id="tabs">
@@ -103,7 +103,7 @@ async function loadCounts() {
   const n = counts.pending ?? 0;
   pending.hidden = n === 0;
   pending.textContent = n + ' Posts are waiting for classification. Run `js classify` in a terminal.';
-  statusEl.textContent = n ? 'Pending: ' + n : 'Up to date';
+  statusEl.textContent = 'Pending: ' + n;
 }
 
 async function loadPosts() {
@@ -184,7 +184,7 @@ loadPosts();
 setInterval(() => { loadCounts().catch(() => {}); }, 30000);
 </script>
 </body>
-</html>"""
+</html>""".replace("__PENDING_LABEL__", f"Pending: {pending}")
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -216,7 +216,11 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path in {"/", "/index.html"}:
-            self._send(HTTPStatus.OK, _html().encode("utf-8"), "text/html; charset=utf-8")
+            self._send(
+                HTTPStatus.OK,
+                _html(self.db.counts().pending).encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
             return
         if parsed.path == "/api/counts":
             self._json(HTTPStatus.OK, self.db.counts().as_dict())

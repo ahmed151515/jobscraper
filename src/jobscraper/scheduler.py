@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from .config import Config
 from .paths import AppPaths
@@ -62,11 +65,12 @@ def _powershell(script: str) -> str:
 
 def _windows_install_script(paths: AppPaths, interval: int) -> str:
     executable, arguments = fetch_command(paths)
+    argument_line = subprocess.list2cmdline(arguments)
     action = (
         f"$action = New-ScheduledTaskAction -Execute {_ps_quote(executable)}"
+        f" -Argument {_ps_quote(argument_line)}"
+        f" -WorkingDirectory {_ps_quote(str(paths.root))}"
     )
-    if arguments:
-        action += f" -Argument {_ps_quote(' '.join(arguments))}"
     return "\n".join(
         [
             action,
@@ -97,12 +101,81 @@ def _windows_status_script() -> str:
             "Write-Output \"last_result=$($info.LastTaskResult)\"",
             "$match = [regex]::Match($xml, '<Interval>PT(\\d+)M</Interval>')",
             "if ($match.Success) { Write-Output \"interval_minutes=$($match.Groups[1].Value)\" }",
+            "$commandMatch = [regex]::Match($xml, '<Command>(.*?)</Command>')",
+            "$argumentMatch = [regex]::Match($xml, '<Arguments>(.*?)</Arguments>')",
+            "if ($commandMatch.Success) {",
+            "  $command = [System.Net.WebUtility]::HtmlDecode($commandMatch.Groups[1].Value)",
+            "  if ($argumentMatch.Success) {",
+            "    $command += ' ' + [System.Net.WebUtility]::HtmlDecode($argumentMatch.Groups[1].Value)",
+            "  }",
+            "  Write-Output \"command=$command\"",
+            "}",
         ]
     )
 
 
-def _windows_print_script(paths: AppPaths, interval: int) -> str:
-    return _windows_install_script(paths, interval)
+def _windows_task_xml(paths: AppPaths, interval: int) -> str:
+    executable, arguments = fetch_command(paths)
+    command = escape(executable)
+    argument_line = escape(subprocess.list2cmdline(arguments))
+    working_directory = escape(str(paths.root))
+    return "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-16"?>',
+            '<Task version="1.2" '
+            'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+            "  <RegistrationInfo>",
+            "    <Author>Job Scraper</Author>",
+            "    <Description>Fetch Job Scraper Channel Posts</Description>",
+            "  </RegistrationInfo>",
+            "  <Triggers>",
+            "    <CalendarTrigger>",
+            "      <StartBoundary>2026-01-01T00:00:00</StartBoundary>",
+            "      <Enabled>true</Enabled>",
+            "      <ScheduleByDay>",
+            "        <DaysInterval>1</DaysInterval>",
+            "      </ScheduleByDay>",
+            "      <Repetition>",
+            f"        <Interval>PT{int(interval)}M</Interval>",
+            "        <StopAtDurationEnd>false</StopAtDurationEnd>",
+            "      </Repetition>",
+            "    </CalendarTrigger>",
+            "  </Triggers>",
+            "  <Principals>",
+            '    <Principal id="Author">',
+            "      <LogonType>InteractiveToken</LogonType>",
+            "      <RunLevel>LeastPrivilege</RunLevel>",
+            "    </Principal>",
+            "  </Principals>",
+            "  <Settings>",
+            "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+            "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+            "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+            "    <AllowHardTerminate>true</AllowHardTerminate>",
+            "    <StartWhenAvailable>true</StartWhenAvailable>",
+            "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
+            "    <IdleSettings>",
+            "      <StopOnIdleEnd>false</StopOnIdleEnd>",
+            "      <RestartOnIdle>false</RestartOnIdle>",
+            "    </IdleSettings>",
+            "    <AllowStartOnDemand>true</AllowStartOnDemand>",
+            "    <Enabled>true</Enabled>",
+            "    <Hidden>true</Hidden>",
+            "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
+            "    <WakeToRun>false</WakeToRun>",
+            "    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>",
+            "    <Priority>7</Priority>",
+            "  </Settings>",
+            '  <Actions Context="Author">',
+            "    <Exec>",
+            f"      <Command>{command}</Command>",
+            f"      <Arguments>{argument_line}</Arguments>",
+            f"      <WorkingDirectory>{working_directory}</WorkingDirectory>",
+            "    </Exec>",
+            "  </Actions>",
+            "</Task>",
+        ]
+    )
 
 
 def _windows_remove_script() -> str:
@@ -211,11 +284,11 @@ def status(paths: AppPaths, config: Config) -> str:
         for line in lines:
             if line.startswith("interval_minutes="):
                 installed_interval = line.split("=", 1)[1]
-        result = ["Schedule: installed", *lines]
+        result = ["Schedule: installed", *lines, f"config_interval_minutes={interval}"]
         if installed_interval and installed_interval != str(interval):
             result.append(
-                f"Mismatch: schedule is {installed_interval} minutes, "
-                f"config is {interval}. Run `js schedule install`."
+                f"Config says {interval} minutes; installed task uses "
+                f"{installed_interval}. Run `js schedule install`."
             )
         return "\n".join(result)
 
@@ -224,21 +297,34 @@ def status(paths: AppPaths, config: Config) -> str:
         return "Schedule: not installed."
     enabled = _run_systemctl("is-enabled", SYSTEMD_TIMER)
     active = _run_systemctl("is-active", SYSTEMD_TIMER)
-    return "\n".join(
-        [
-            "Schedule: installed",
-            f"timer={timer}",
-            f"enabled={(enabled.stdout or enabled.stderr).strip()}",
-            f"active={(active.stdout or active.stderr).strip()}",
-            f"config_interval_minutes={interval}",
-        ]
+    timer_text = timer.read_text(encoding="utf-8")
+    match = re.search(
+        r"^OnUnitActiveSec=(\d+)min\s*$", timer_text, re.MULTILINE
     )
+    installed_interval = match.group(1) if match else "unknown"
+    executable, arguments = fetch_command(paths)
+    command = shlex.join([executable, *arguments])
+    result = [
+        "Schedule: installed",
+        f"timer={timer}",
+        f"enabled={(enabled.stdout or enabled.stderr).strip()}",
+        f"active={(active.stdout or active.stderr).strip()}",
+        f"interval_minutes={installed_interval}",
+        f"config_interval_minutes={interval}",
+        f"command={command}",
+    ]
+    if installed_interval != "unknown" and installed_interval != str(interval):
+        result.append(
+            f"Config says {interval} minutes; installed task uses "
+            f"{installed_interval}. Run `js schedule install`."
+        )
+    return "\n".join(result)
 
 
 def print_plan(paths: AppPaths, config: Config) -> str:
     interval = config.fetch_interval_minutes
     if os.name == "nt":
-        return _windows_print_script(paths, interval)
+        return _windows_task_xml(paths, interval)
     executable, arguments = fetch_command(paths)
     exec_start = " ".join([_systemd_quote(executable), *map(_systemd_quote, arguments)])
     return "\n\n".join(

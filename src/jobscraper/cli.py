@@ -293,6 +293,8 @@ def cmd_config(args: argparse.Namespace) -> int:
             if value is None or value == "-":
                 value = sys.stdin.read().strip()
             if not value:
+                value = os.environ.get("JOBSCRAPER_AI_API_KEY", "").strip()
+            if not value:
                 raise CliError("API key is empty; not saved")
             save_api_key(paths, value)
             print("Saved AI API key to secrets.json.")
@@ -332,12 +334,14 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     if result.skipped or result.channels_total == 0:
         return EXIT_OK
 
+    if not _filter_ready(config):
+        print("Warning: no complete Filter is configured; new Posts stay Pending.")
+        print("Configure a Filter, then run `js classify`.")
+        if config.classify_when != "on_fetch":
+            print("Classification: manual. Run `js classify` when ready.")
+        return EXIT_OK
     if config.classify_when != "on_fetch":
         print("Classification: manual. Run `js classify` when ready.")
-        return EXIT_OK
-    if not _filter_ready(config):
-        print("Classification skipped: no complete Filter is configured.")
-        print("Posts are Pending. Configure a Filter, then run `js classify`.")
         return EXIT_OK
     try:
         classified = run_classify(paths, config, db)

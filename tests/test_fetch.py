@@ -64,3 +64,30 @@ def test_run_fetch_persists_and_stops(app_paths, config, db):
     assert fake.started and fake.stopped
     assert db.counts().pending == 2
     assert db.list_channels()[0]["last_server_id"] == 2
+
+
+def test_run_fetch_ignores_posts_at_or_below_cursor(app_paths, config, db):
+    db.sync_channels([ChannelInfo("a@newsletter", "A")])
+    db.set_channel_enabled("a@newsletter", True)
+
+    # Contentless items advance the cursor without creating Posts.
+    db.save_page(
+        "a@newsletter",
+        [
+            FetchedItem("a@newsletter", number, "", False)
+            for number in range(98, 101)
+        ],
+    )
+    assert db.list_channels()[0]["last_server_id"] == 100
+
+    fake = FakeSession({0: _items(98, 102)})
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+    )
+
+    assert result.new_posts == 2
+    assert db.counts().pending == 2
+    assert db.list_channels()[0]["last_server_id"] == 102
