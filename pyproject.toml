@@ -12,6 +12,7 @@ license = { text = "MIT" }
 dependencies = [
   "neonize==0.5.2",
   "filelock>=3.13",
+  "questionary>=2.0",
 ]
 
 [project.optional-dependencies]

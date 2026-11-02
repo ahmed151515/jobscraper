@@ -5,6 +5,22 @@ import io
 from jobscraper.cli import main
 from jobscraper.config import load_secrets, save_config
 from jobscraper.models import FetchResult
+from jobscraper.paths import default_data_root
+
+
+def test_default_data_root_is_project_local(tmp_path, monkeypatch):
+    monkeypatch.delenv("JOBSCRAPER_DATA_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert default_data_root() == (tmp_path / ".jobscraper").resolve()
+
+
+def test_no_command_prints_full_help(capsys):
+    code = main([])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Typical first run" in out
+    assert "js fetch" in out
+    assert "Data lives in .jobscraper/" in out
 
 
 def test_fetch_manual_without_filter_warns(app_paths, config, monkeypatch, capsys):
@@ -38,3 +54,71 @@ def test_config_set_api_key_uses_environment(app_paths, config, monkeypatch):
 
     assert code == 0
     assert load_secrets(app_paths)["ai_api_key"] == "env-key"
+
+
+def test_channel_checkbox_marks_enabled_channels(monkeypatch):
+    import questionary
+
+    import jobscraper.cli as cli
+
+    captured = {}
+
+    class FakePrompt:
+        def ask(self):
+            return []
+
+    def fake_checkbox(message, choices, **kwargs):
+        captured["message"] = message
+        captured["choices"] = choices
+        captured["kwargs"] = kwargs
+        return FakePrompt()
+
+    monkeypatch.setattr(questionary, "checkbox", fake_checkbox)
+    monkeypatch.setattr(cli, "_picker_output", lambda: "sentinel")
+
+    channels = [
+        {"jid": "a@newsletter", "name": "A", "enabled": 1},
+        {"jid": "b@newsletter", "name": "B", "enabled": 0},
+    ]
+
+    assert cli._ask_channel_checkbox(channels) == []
+    assert captured["kwargs"]["output"] == "sentinel"
+    assert captured["choices"][0].checked is True
+    assert captured["choices"][1].checked is False
+    assert captured["choices"][0].value == "a@newsletter"
+
+
+def test_channel_picker_applies_selection(monkeypatch):
+    import jobscraper.cli as cli
+
+    channels = [
+        {"jid": "a@newsletter", "name": "A", "enabled": 0},
+        {"jid": "b@newsletter", "name": "B", "enabled": 1},
+    ]
+    monkeypatch.setattr(cli, "_ask_channel_checkbox", lambda _channels: ["b@newsletter"])
+
+    picked = cli._channel_picker(channels)
+
+    assert picked is not None
+    assert [channel["enabled"] for channel in picked] == [0, 1]
+
+
+def test_channel_picker_can_disable_everything(monkeypatch):
+    import jobscraper.cli as cli
+
+    channels = [{"jid": "a@newsletter", "name": "A", "enabled": 1}]
+    monkeypatch.setattr(cli, "_ask_channel_checkbox", lambda _channels: [])
+
+    picked = cli._channel_picker(channels)
+
+    assert picked is not None
+    assert picked[0]["enabled"] == 0
+
+
+def test_channel_picker_cancel(monkeypatch):
+    import jobscraper.cli as cli
+
+    channels = [{"jid": "a@newsletter", "name": "A", "enabled": 0}]
+    monkeypatch.setattr(cli, "_ask_channel_checkbox", lambda _channels: None)
+
+    assert cli._channel_picker(channels) is None

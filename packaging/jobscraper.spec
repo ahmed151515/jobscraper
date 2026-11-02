@@ -6,18 +6,19 @@
 # failure modes for little benefit.
 import os
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 neonize_datas, neonize_binaries, neonize_hidden = collect_all("neonize")
 jobscraper_datas = collect_data_files("jobscraper", includes=["migrations/*.sql"])
+questionary_hidden = collect_submodules("questionary")
 
 a = Analysis(
     [os.path.join(SPECPATH, "entry.py")],
     pathex=[os.path.join(ROOT, "src")],
     binaries=neonize_binaries,
     datas=neonize_datas + jobscraper_datas,
-    hiddenimports=neonize_hidden,
+    hiddenimports=neonize_hidden + questionary_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

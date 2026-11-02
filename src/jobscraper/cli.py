@@ -157,6 +157,84 @@ def _resolve_channel(channels: list[dict], token: str) -> dict:
     raise CliError(f"Unknown Channel: {token}")
 
 
+def _enable_windows_ansi() -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+
+
+def _picker_output() -> object | None:
+    """Force ANSI output on Windows.
+
+    prompt_toolkit checks the process console handle for VT support. In a
+    frozen app under ConPTY/winpty that handle can be missing, so the picker
+    crashes before drawing. ANSI works in every Windows 10 terminal.
+    """
+    if os.name != "nt":
+        return None
+    _enable_windows_ansi()
+    try:
+        from prompt_toolkit.output.vt100 import Vt100_Output
+
+        return Vt100_Output.from_pty(sys.stdout)
+    except Exception:
+        return None
+
+
+def _ask_channel_checkbox(channels: list[dict]) -> list[str] | None:
+    """Show the multi-select checkbox and return the chosen Channel JIDs."""
+    import questionary
+
+    choices = [
+        questionary.Choice(
+            title=f"{channel['name']}  ({channel['jid']})",
+            value=channel["jid"],
+            checked=bool(channel["enabled"]),
+        )
+        for channel in channels
+    ]
+    options = {}
+    output = _picker_output()
+    if output is not None:
+        options["output"] = output
+    return questionary.checkbox(
+        "Select Channels to collect:", choices=choices, **options
+    ).ask()
+
+
+def _channel_picker(channels: list[dict]) -> list[dict] | None:
+    """Run the multi-select TUI. Returns updated Channel rows or None."""
+    selected = _ask_channel_checkbox(channels)
+    if selected is None:
+        return None
+    enabled = set(selected)
+    return [
+        {**channel, "enabled": int(channel["jid"] in enabled)} for channel in channels
+    ]
+
+
+def _toggle_channels_text(channels: list[dict], db: Database) -> int:
+    """Fallback for non-interactive stdin."""
+    print("Toggle with numbers: comma-separated. Prefix a number with '-' to disable.")
+    raw = input("Channels to toggle (Enter keeps current): ").strip()
+    changed = 0
+    for token in raw.replace(",", " ").split():
+        disable = token.startswith(("-", "!"))
+        value = token[1:] if disable else token
+        channel = _resolve_channel(channels, value)
+        changed += int(db.set_channel_enabled(channel["jid"], not disable))
+    return changed
+
+
 def cmd_channels(args: argparse.Namespace) -> int:
     from .whatsapp import WhatsAppSession
 
@@ -178,9 +256,6 @@ def cmd_channels(args: argparse.Namespace) -> int:
         print("No subscribed Channels found. Follow a Channel on WhatsApp first.")
         return EXIT_OK
 
-    for index, channel in enumerate(channels, 1):
-        print(_channel_line(index, channel))
-
     if args.all and args.none:
         raise CliError("Use only one of --all and --none")
     changed = 0
@@ -194,15 +269,21 @@ def cmd_channels(args: argparse.Namespace) -> int:
         for token in args.disable or []:
             changed += int(db.set_channel_enabled(_resolve_channel(channels, token)["jid"], False))
         if not args.enable and not args.disable:
-            print(
-                "Toggle with numbers: comma-separated. Prefix a number with '-' to disable."
-            )
-            raw = input("Channels to toggle (Enter keeps current): ").strip()
-            for token in raw.replace(",", " ").split():
-                disable = token.startswith(("-", "!"))
-                value = token[1:] if disable else token
-                channel = _resolve_channel(channels, value)
-                changed += int(db.set_channel_enabled(channel["jid"], not disable))
+            if sys.stdin.isatty() and sys.stdout.isatty():
+                try:
+                    picked = _channel_picker(channels)
+                except KeyboardInterrupt:
+                    picked = None
+                if picked is None:
+                    print("Cancelled. No changes saved.")
+                    return EXIT_OK
+                previous = {channel["jid"]: bool(channel["enabled"]) for channel in channels}
+                for channel in picked:
+                    enabled = bool(channel["enabled"])
+                    if enabled != previous[channel["jid"]]:
+                        changed += int(db.set_channel_enabled(channel["jid"], enabled))
+            else:
+                changed = _toggle_channels_text(channels, db)
 
     print(f"Saved. {changed} Channel selection(s) changed.")
     for index, channel in enumerate(db.list_channels(), 1):
@@ -391,77 +472,208 @@ def cmd_status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+EPILOG = """\
+Typical first run:
+  js init                     create .jobscraper/ and the database
+  js auth                     link WhatsApp; scan the terminal QR
+  js channels                 choose Channels (arrow keys, space, enter)
+  js filter set --include "backend,full stack"
+  js fetch                    fetch new Posts (and classify, by default)
+  js ui                       open the review page in a browser
+
+Everyday:
+  js fetch                    fetch and classify
+  js classify                 classify Pending/Failed Posts only
+  js status                   counts, runs, Channel progress, errors
+  js schedule install         run `js fetch` every 15 minutes
+
+Data lives in .jobscraper/ in the current folder. Override with
+--data-dir PATH or JOBSCRAPER_DATA_DIR.
+
+Run `js COMMAND --help` for one command.
+"""
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="js", description="Job Scraper")
+    parser = argparse.ArgumentParser(
+        prog="js",
+        description=(
+            "Job Scraper collects Posts from WhatsApp Channels you already "
+            "follow, filters them, and shows matches in a local review UI.\n"
+            "It is fetch-only: it never sends WhatsApp messages."
+        ),
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--data-dir",
         default=None,
-        help="override the per-user data directory (also JOBSCRAPER_DATA_DIR)",
+        help="data folder (default: .jobscraper in the current folder)",
     )
-    parser.add_argument("--verbose", action="store_true", help="debug logging")
+    parser.add_argument("--verbose", action="store_true", help="show debug and library logs")
     parser.add_argument("--version", action="version", version=f"js {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    auth = sub.add_parser("auth", help="link WhatsApp with a terminal QR")
+    auth = sub.add_parser(
+        "auth",
+        help="link WhatsApp with a terminal QR (run once)",
+        description=(
+            "Link this computer as a WhatsApp companion device. Prints a QR "
+            "code; scan it from WhatsApp > Linked devices. The saved session "
+            "is reused by `js channels` and `js fetch`."
+        ),
+    )
     auth.set_defaults(func=cmd_auth)
 
-    channels = sub.add_parser("channels", help="list and enable followed Channels")
-    channels.add_argument("--enable", nargs="+", metavar="INDEX|JID")
-    channels.add_argument("--disable", nargs="+", metavar="INDEX|JID")
+    channels = sub.add_parser(
+        "channels",
+        help="choose which followed Channels to collect",
+        description=(
+            "List Channels this WhatsApp account already follows and enable "
+            "or disable them. In a terminal this opens a multi-select checkbox: "
+            "Up/Down move, Space toggles, A toggles all, I inverts, Enter "
+            "saves, Ctrl+C cancels. Only already-followed Channels appear; "
+            "this tool cannot add or follow new ones."
+        ),
+    )
+    channels.add_argument("--enable", nargs="+", metavar="INDEX|JID", help="enable these Channels")
+    channels.add_argument("--disable", nargs="+", metavar="INDEX|JID", help="disable these Channels")
     channels.add_argument("--all", action="store_true", help="enable every Channel")
     channels.add_argument("--none", action="store_true", help="disable every Channel")
     channels.set_defaults(func=cmd_channels)
 
-    filt = sub.add_parser("filter", help="inspect or change the Filter")
-    filter_sub = filt.add_subparsers(dest="filter_command", required=True)
-    filter_set = filter_sub.add_parser("set", help="set keywords from a comma list")
-    filter_set.add_argument("--include", required=True)
-    filter_sub.add_parser("edit", help="edit keywords in $VISUAL/$EDITOR")
-    filter_mode = filter_sub.add_parser("mode", help="switch keyword or AI mode")
+    filt = sub.add_parser(
+        "filter",
+        help="inspect or change the Filter",
+        description=(
+            "The Filter decides which Posts become Matched. Keyword mode is "
+            "include-only and any-match. AI mode uses a separate prompt and "
+            "an OpenAI-compatible endpoint. The two modes are exclusive."
+        ),
+    )
+    filter_sub = filt.add_subparsers(dest="filter_command", metavar="SUBCOMMAND")
+    filter_set = filter_sub.add_parser(
+        "set",
+        help='set keywords, e.g. --include "backend,full stack"',
+        description="Replace the keyword list. Comma-separated; case-insensitive; whole words only.",
+    )
+    filter_set.add_argument("--include", required=True, help="comma-separated keywords")
+    filter_sub.add_parser(
+        "edit",
+        help="edit the keyword list in your editor",
+        description="Open the keyword list in $VISUAL/$EDITOR (Notepad on Windows). One keyword per line.",
+    )
+    filter_mode = filter_sub.add_parser(
+        "mode",
+        help="switch between keywords and AI",
+        description="Switch the active Filter mode. Keywords are kept when you switch to AI.",
+    )
     filter_mode.add_argument("mode", choices=["keywords", "ai"])
-    filter_ai = filter_sub.add_parser("ai", help="set the AI criteria")
-    filter_ai.add_argument("--prompt")
-    filter_ai.add_argument("--edit", action="store_true")
-    filter_sub.add_parser("show", help="show the current Filter")
+    filter_ai = filter_sub.add_parser(
+        "ai",
+        help="set the AI criteria prompt",
+        description="Set the AI mode criteria. Use --prompt TEXT or --edit to open an editor.",
+    )
+    filter_ai.add_argument("--prompt", help="criteria text")
+    filter_ai.add_argument("--edit", action="store_true", help="open the prompt in your editor")
+    filter_sub.add_parser(
+        "show",
+        help="show the current Filter",
+        description="Print the active mode, version, keywords or AI prompt, and endpoint.",
+    )
     filt.set_defaults(func=cmd_filter)
 
-    config = sub.add_parser("config", help="inspect or change config.json")
-    config_sub = config.add_subparsers(dest="config_command", required=True)
-    config_set = config_sub.add_parser("set", help="set one dotted setting")
-    config_set.add_argument("key")
-    config_set.add_argument("value", nargs="?")
-    config_sub.add_parser("show", help="print config.json without secrets")
-    config_sub.add_parser("validate", help="validate config.json")
-    config_sub.add_parser("edit", help="edit config.json in $VISUAL/$EDITOR")
-    config_sub.add_parser("path", help="print the config path")
+    config = sub.add_parser(
+        "config",
+        help="inspect or change config.json",
+        description=(
+            "config.json is the single source of truth for runtime settings: "
+            "fetch interval, classify timing, Filter, AI endpoint, and web bind. "
+            "Secrets live in secrets.json and are never printed."
+        ),
+    )
+    config_sub = config.add_subparsers(dest="config_command", metavar="SUBCOMMAND")
+    config_set = config_sub.add_parser(
+        "set",
+        help="set one dotted setting",
+        description=(
+            "Set one value. Examples: fetch.interval_minutes, classify.when, "
+            "ai.base_url, ai.model, ai.api_key, web.port."
+        ),
+    )
+    config_set.add_argument("key", help="dotted setting name")
+    config_set.add_argument("value", nargs="?", help="value; use '-' to read ai.api_key from stdin")
+    config_sub.add_parser("show", help="print config.json (secrets hidden)")
+    config_sub.add_parser("validate", help="check config.json")
+    config_sub.add_parser("edit", help="edit config.json in your editor")
+    config_sub.add_parser("path", help="print the config file path")
     config.set_defaults(func=cmd_config)
 
-    fetch = sub.add_parser("fetch", help="fetch new Channel Posts")
+    fetch = sub.add_parser(
+        "fetch",
+        help="fetch new Channel Posts",
+        description=(
+            "Connect to WhatsApp, read enabled Channels, and store new Posts. "
+            "Works without a Filter: Posts stay Pending. When classify.when is "
+            "on_fetch (default), classification runs right after fetching."
+        ),
+    )
     fetch.set_defaults(func=cmd_fetch)
 
-    classify = sub.add_parser("classify", help="classify Pending and Failed Posts")
+    classify = sub.add_parser(
+        "classify",
+        help="classify Pending and Failed Posts",
+        description=(
+            "Apply the current Filter to Pending and Failed Posts. Never "
+            "connects to WhatsApp. Refuses to run without a complete Filter."
+        ),
+    )
     classify.set_defaults(func=cmd_classify)
 
-    schedule = sub.add_parser("schedule", help="manage the native fetch schedule")
-    schedule_sub = schedule.add_subparsers(dest="schedule_command", required=True)
+    schedule = sub.add_parser(
+        "schedule",
+        help="manage the native fetch schedule",
+        description=(
+            "Install, inspect, print, or remove the OS-level schedule that runs "
+            "`js fetch` at fetch.interval_minutes. Changing the interval in "
+            "config does not rewrite the OS task until you run install again."
+        ),
+    )
+    schedule_sub = schedule.add_subparsers(dest="schedule_command", metavar="SUBCOMMAND")
     for name, help_text in (
         ("install", "create or update the OS schedule"),
-        ("status", "show whether the schedule is installed"),
-        ("print", "print the schedule commands without changing anything"),
+        ("status", "show installed interval and command"),
+        ("print", "print the task XML/units without changing anything"),
         ("remove", "remove the Job Scraper schedule"),
     ):
         schedule_sub.add_parser(name, help=help_text)
     schedule.set_defaults(func=cmd_schedule)
 
-    ui = sub.add_parser("ui", help="run the local review UI")
-    ui.add_argument("--host")
-    ui.add_argument("--port", type=int)
+    ui = sub.add_parser(
+        "ui",
+        help="run the local review UI",
+        description=(
+            "Serve the review page on 127.0.0.1:8765 by default. Tabs: "
+            "Unreviewed, Rejected, Failed, Reviewed. It never classifies and "
+            "never connects to WhatsApp."
+        ),
+    )
+    ui.add_argument("--host", help="bind address (default 127.0.0.1)")
+    ui.add_argument("--port", type=int, help="port (default 8765)")
     ui.set_defaults(func=cmd_ui)
 
-    status = sub.add_parser("status", help="show counts, runs, and Channel state")
+    status = sub.add_parser(
+        "status",
+        help="show counts, runs, Channel progress, and errors",
+        description="Read-only summary of the database: Pending/matched counts, last fetch and classify runs, Channel cursors, and failures.",
+    )
     status.set_defaults(func=cmd_status)
 
-    init = sub.add_parser("init", help="create config.json and data.db")
+    init = sub.add_parser(
+        "init",
+        help="create .jobscraper/, config.json, and data.db",
+        description="Create the data folder and initialize config.json and data.db. Safe to run repeatedly.",
+    )
     init.set_defaults(func=cmd_init)
     return parser
 

@@ -55,11 +55,15 @@ js ui
 ```
 
 `js auth` prints a terminal QR. Scan it from WhatsApp on the phone that follows
-the target Channels. The session is stored in `whatsapp-session.db` and is reused
-by `js channels` and `js fetch`; those commands never print a QR.
+the target Channels. The session is stored in `.jobscraper/whatsapp-session.db`
+and is reused by `js channels` and `js fetch`; those commands never print a QR.
 
-`js channels` lists only Channels the account already follows. Selection is
-stored locally. The tool cannot consume an invite link or follow a Channel.
+Run `js` with no command to see every command with a short explanation.
+
+`js channels` lists only Channels the account already follows. In a terminal it
+opens a multi-select checkbox: Up/Down move, Space toggles, A toggles all, I
+inverts, Enter saves, Ctrl+C cancels. Selection is stored locally. The tool
+cannot consume an invite link or follow a Channel.
 
 ## Commands
 
@@ -114,19 +118,22 @@ started by the schedule.
 
 ## Data
 
-Windows: `%APPDATA%\JobScraper\`
-
-Linux: `~/.local/share/jobscraper/`
+By default everything lives in `.jobscraper/` in the folder where you run `js`:
 
 ```text
-config.json
-secrets.json
-data.db
-whatsapp-session.db
-logs/
-locks/
-backups/
+.jobscraper/
+  config.json
+  secrets.json
+  data.db
+  whatsapp-session.db
+  logs/
+  locks/
+  backups/
 ```
+
+Override with `--data-dir PATH` or `JOBSCRAPER_DATA_DIR`. If an older
+`%APPDATA%\JobScraper` (Windows) or `~/.local/share/jobscraper` (Linux) folder
+exists and the local folder has no session yet, it is imported once on first run.
 
 Back up `config.json` and `data.db`. Do not copy `whatsapp-session.db` or
 `secrets.json` into a repository.

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import os
+import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator, TextIO
 
 from neonize import NewClient, extract_text
 from neonize.events import ConnectedEv, DisconnectedEv, LoggedOutEv
@@ -35,13 +39,39 @@ def jid_from_text(value: str):
     return build_jid(user, server)
 
 
-def _terminal_qr(data: bytes) -> None:
+def _terminal_qr(data: bytes, stream: TextIO | None = None) -> None:
     try:
         import segno
 
-        segno.make_qr(data).terminal(compact=True)
+        stream = stream or sys.stdout
+        segno.make_qr(data).terminal(compact=True, out=stream)
+        stream.flush()
     except Exception as exc:  # QR display must not break the login callback
         log.warning("cannot render terminal QR: %s", exc)
+
+
+@contextmanager
+def _silenced_fd_output() -> Iterator[None]:
+    """Mute C/Go writes to stdout and stderr for the handshake, then restore."""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        saved_out = os.dup(1)
+        saved_err = os.dup(2)
+    except (OSError, ValueError):
+        yield
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        yield
+    finally:
+        os.dup2(saved_out, 1)
+        os.dup2(saved_err, 2)
+        os.close(devnull)
+        os.close(saved_out)
+        os.close(saved_err)
 
 
 class WhatsAppSession:
@@ -76,6 +106,7 @@ class WhatsAppSession:
         self._thread: threading.Thread | None = None
         self._stopping = False
         self._qr_seen = False
+        self._stdout: TextIO = sys.stdout
 
     @property
     def is_connected(self) -> bool:
@@ -96,7 +127,7 @@ class WhatsAppSession:
         if self.qr_callback is not None:
             self.qr_callback(data)
         else:
-            _terminal_qr(data)
+            _terminal_qr(data, self._stdout)
 
     def _on_connected(self, client: NewClient, event: object) -> None:
         self.connected.set()
@@ -143,18 +174,27 @@ class WhatsAppSession:
         self._thread = threading.Thread(
             target=self._run_connect, name="jobscraper-whatsapp", daemon=False
         )
-        self._thread.start()
+        self._stdout = sys.stdout
+        if self.allow_qr:
+            try:
+                self._stdout = os.fdopen(
+                    os.dup(1), "w", encoding="utf-8", errors="replace"
+                )
+            except OSError:
+                self._stdout = sys.stdout
 
         deadline = None if self.timeout is None else time.monotonic() + self.timeout
         try:
-            while True:
-                if self.connected.is_set():
-                    break
-                if self.fatal.is_set() or self.connect_done.is_set():
-                    break
-                if deadline is not None and time.monotonic() >= deadline:
-                    break
-                time.sleep(0.1)
+            with contextlib.redirect_stdout(io.StringIO()), _silenced_fd_output():
+                self._thread.start()
+                while True:
+                    if self.connected.is_set():
+                        break
+                    if self.fatal.is_set() or self.connect_done.is_set():
+                        break
+                    if deadline is not None and time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.1)
         except KeyboardInterrupt:
             self.stop()
             raise
@@ -190,6 +230,11 @@ class WhatsAppSession:
             thread.join(timeout=30.0)
             if thread.is_alive():
                 log.warning("WhatsApp connect thread did not exit within 30 seconds")
+        if self._stdout is not sys.stdout:
+            try:
+                self._stdout.close()
+            except Exception:
+                pass
         self.client = None
 
     def __enter__(self) -> "WhatsAppSession":

@@ -5,30 +5,59 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+DATA_DIR_NAME = ".jobscraper"
 
-class PathError_(RuntimeError):
-    """A path cannot be prepared."""
+
+def _legacy_data_root() -> Path | None:
+    """Old per-user location, used only to import an existing session once."""
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "JobScraper" if appdata else None
+    xdg = os.environ.get("XDG_DATA_HOME")
+    return Path(xdg) / "jobscraper" if xdg else Path.home() / ".local" / "share" / "jobscraper"
+
+
+def _import_legacy(root: Path) -> None:
+    """Copy an old per-user data folder into a project folder, once.
+
+    Only project folders are considered, so running `js` in a random directory
+    cannot scatter copies of the WhatsApp session.
+    """
+    base = root.parent
+    if not any(
+        (base / marker).exists()
+        for marker in (".git", "pyproject.toml", "AGENTS.md")
+    ):
+        return
+    legacy = _legacy_data_root()
+    if legacy is None or legacy == root or not legacy.is_dir():
+        return
+    if (root / "whatsapp-session.db").exists():
+        return
+    if not (legacy / "whatsapp-session.db").exists():
+        return
+    try:
+        shutil.copytree(legacy, root, dirs_exist_ok=True)
+    except OSError:
+        pass
 
 
 def default_data_root() -> Path:
+    """Return the data directory.
+
+    The default stays inside the folder where `js` is started, so the session,
+    database, config, and logs travel with the project. Override it with
+    `--data-dir` or `JOBSCRAPER_DATA_DIR`.
+    """
     override = os.environ.get("JOBSCRAPER_DATA_DIR")
     if override:
         return Path(override).expanduser()
-
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        if appdata:
-            return Path(appdata) / "JobScraper"
-        return Path.home() / "AppData" / "Roaming" / "JobScraper"
-
-    xdg = os.environ.get("XDG_DATA_HOME")
-    if xdg:
-        return Path(xdg) / "jobscraper"
-    return Path.home() / ".local" / "share" / "jobscraper"
+    return Path.cwd() / DATA_DIR_NAME
 
 
 @dataclass(frozen=True)
@@ -38,7 +67,10 @@ class AppPaths:
     @classmethod
     def create(cls, override: str | os.PathLike[str] | None = None) -> "AppPaths":
         root = Path(override).expanduser() if override else default_data_root()
-        return cls(root=root.resolve())
+        root = root.resolve()
+        if override is None and not os.environ.get("JOBSCRAPER_DATA_DIR"):
+            _import_legacy(root)
+        return cls(root=root)
 
     @property
     def config(self) -> Path:
@@ -89,6 +121,14 @@ def _best_effort_mode(path: Path, mode: int) -> None:
 def setup_logging(paths: AppPaths, *, verbose: bool = False) -> None:
     paths.logs.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger()
+
+    # neonize logs every whatsmeow handshake line at INFO. Keep the terminal
+    # usable; --verbose restores them for debugging.
+    third_party = ("neonize", "whatsmeow", "httpx", "urllib3")
+    if not verbose:
+        for name in third_party:
+            logging.getLogger(name).setLevel(logging.ERROR)
+
     if getattr(root, "_jobscraper_configured", False):
         if verbose:
             root.setLevel(logging.DEBUG)

@@ -188,7 +188,7 @@ jobscraper/
 Dependencies:
 
 - `neonize==0.5.2`
-- `platformdirs`
+- `questionary>=2.0` (multi-select Channel picker)
 - `filelock`
 - `pytest` (development only)
 
@@ -208,17 +208,16 @@ jobscraper = "jobscraper.cli:main"
 
 ### Paths
 
-Windows:
+By default the data folder is project-local, `.jobscraper/` in the directory
+where `js` runs. This keeps the session, database, config, and logs together.
 
 ```text
-%APPDATA%\JobScraper\
+<job folder>/.jobscraper/
 ```
 
-Linux:
-
-```text
-~/.local/share/jobscraper/
-```
+Override with `--data-dir PATH` or `JOBSCRAPER_DATA_DIR`. A legacy
+`%APPDATA%\JobScraper` (Windows) or `~/.local/share/jobscraper` (Linux) folder is
+imported once into a project folder that has no session yet.
 
 Contents:
 
