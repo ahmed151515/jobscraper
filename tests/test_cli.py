@@ -24,7 +24,7 @@ def test_no_command_prints_full_help(capsys):
 
 
 def test_fetch_skips_incomplete_filter_with_reason(app_paths, config, monkeypatch, capsys):
-    config.classify_when = "manual"
+    config.classify_when = "on_fetch"
     save_config(app_paths, config)
     monkeypatch.setattr(
         "jobscraper.fetch.run_fetch",
@@ -42,6 +42,28 @@ def test_fetch_skips_incomplete_filter_with_reason(app_paths, config, monkeypatc
     assert "Classification: keywords skipped" in out
     assert "Keyword mode needs at least one keyword" in out
     assert "New Posts stay Pending." in out
+
+
+def test_fetch_manual_with_incomplete_filter_reports_manual(
+    app_paths, config, monkeypatch, capsys
+):
+    config.classify_when = "manual"
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.fetch.run_fetch",
+        lambda paths, cfg, db: FetchResult(
+            channels_total=1,
+            channels_ok=1,
+            new_posts=1,
+        ),
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "fetch"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Classification: keywords, manual." in out
+    assert "skipped" not in out
 
 
 def test_fetch_reports_manual_classification(app_paths, config, monkeypatch, capsys):

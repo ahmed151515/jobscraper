@@ -19,7 +19,7 @@ No listener service, NSSM, `node-windows`, or other wrapper is used. `js fetch` 
 
 - Windows runs as the current user under "run only when the user is logged on" by default; an administrator can re-register with stored credentials to run while logged off.
 - Linux needs lingering enabled for headless runs.
-- The WhatsApp session and data directory belong to that OS user.
+- The WhatsApp session and data directory belong to that OS user. Data lives in the project-local `.jobscraper/` directory; `.jobscraper/` must not be committed.
 - Missed fetches catch up on the next trigger; overlapping fetch runs exit without doing work.
 - The schedule never starts the AI model when `classify.when = manual`.
 - A changed interval is visible as a config/task mismatch until the user reinstalls.

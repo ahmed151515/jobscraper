@@ -72,7 +72,7 @@ def test_windows_status_shows_installed_and_configured_intervals(
 
 
 @windows_only
-def test_windows_print_plan_shows_task_xml_and_command(tmp_path):
+def test_windows_print_plan_shows_exact_install_script(tmp_path):
     paths = AppPaths.create(tmp_path / "data dir").ensure()
     config = load_config(paths, create=True)
     config.fetch_interval_minutes = 15
@@ -80,15 +80,14 @@ def test_windows_print_plan_shows_task_xml_and_command(tmp_path):
     root = str(paths.root)
 
     output = scheduler.print_plan(paths, config)
+    expected = scheduler._windows_install_script(paths, 15)
 
-    assert f"<Command>{executable}</Command>" in output
-    assert (
-        f"<Arguments>{subprocess.list2cmdline(arguments)}</Arguments>"
-        in output
-    )
-    assert f"<WorkingDirectory>{root}</WorkingDirectory>" in output
-    assert "<Interval>PT15M</Interval>" in output
-    assert "Register-ScheduledTask" not in output
+    assert output == expected
+    assert f"-WorkingDirectory {scheduler._ps_quote(root)}" in output
+    assert f"New-ScheduledTaskAction -Execute {scheduler._ps_quote(executable)}" in output
+    assert f"-Argument {scheduler._ps_quote(subprocess.list2cmdline(arguments))}" in output
+    assert "New-TimeSpan -Minutes 15" in output
+    assert "Register-ScheduledTask" in output
 
 
 def test_linux_status_not_installed_reports_config_interval(tmp_path, monkeypatch):

@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from .config import Config
 from .paths import AppPaths
@@ -110,70 +109,6 @@ def _windows_status_script() -> str:
             "  }",
             "  Write-Output \"command=$command\"",
             "}",
-        ]
-    )
-
-
-def _windows_task_xml(paths: AppPaths, interval: int) -> str:
-    executable, arguments = fetch_command(paths)
-    command = escape(executable)
-    argument_line = escape(subprocess.list2cmdline(arguments))
-    working_directory = escape(str(paths.root))
-    return "\n".join(
-        [
-            '<?xml version="1.0" encoding="UTF-16"?>',
-            '<Task version="1.2" '
-            'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-            "  <RegistrationInfo>",
-            "    <Author>Job Scraper</Author>",
-            "    <Description>Fetch Job Scraper Channel Posts</Description>",
-            "  </RegistrationInfo>",
-            "  <Triggers>",
-            "    <CalendarTrigger>",
-            "      <StartBoundary>2026-01-01T00:00:00</StartBoundary>",
-            "      <Enabled>true</Enabled>",
-            "      <ScheduleByDay>",
-            "        <DaysInterval>1</DaysInterval>",
-            "      </ScheduleByDay>",
-            "      <Repetition>",
-            f"        <Interval>PT{int(interval)}M</Interval>",
-            "        <StopAtDurationEnd>false</StopAtDurationEnd>",
-            "      </Repetition>",
-            "    </CalendarTrigger>",
-            "  </Triggers>",
-            "  <Principals>",
-            '    <Principal id="Author">',
-            "      <LogonType>InteractiveToken</LogonType>",
-            "      <RunLevel>LeastPrivilege</RunLevel>",
-            "    </Principal>",
-            "  </Principals>",
-            "  <Settings>",
-            "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-            "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
-            "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
-            "    <AllowHardTerminate>true</AllowHardTerminate>",
-            "    <StartWhenAvailable>true</StartWhenAvailable>",
-            "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
-            "    <IdleSettings>",
-            "      <StopOnIdleEnd>false</StopOnIdleEnd>",
-            "      <RestartOnIdle>false</RestartOnIdle>",
-            "    </IdleSettings>",
-            "    <AllowStartOnDemand>true</AllowStartOnDemand>",
-            "    <Enabled>true</Enabled>",
-            "    <Hidden>true</Hidden>",
-            "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
-            "    <WakeToRun>false</WakeToRun>",
-            "    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>",
-            "    <Priority>7</Priority>",
-            "  </Settings>",
-            '  <Actions Context="Author">',
-            "    <Exec>",
-            f"      <Command>{command}</Command>",
-            f"      <Arguments>{argument_line}</Arguments>",
-            f"      <WorkingDirectory>{working_directory}</WorkingDirectory>",
-            "    </Exec>",
-            "  </Actions>",
-            "</Task>",
         ]
     )
 
@@ -330,7 +265,7 @@ def status(paths: AppPaths, config: Config) -> str:
 def print_plan(paths: AppPaths, config: Config) -> str:
     interval = config.fetch_interval_minutes
     if os.name == "nt":
-        return _windows_task_xml(paths, interval)
+        return _windows_install_script(paths, interval)
     executable, arguments = fetch_command(paths)
     exec_start = " ".join([_systemd_quote(executable), *map(_systemd_quote, arguments)])
     return "\n\n".join(

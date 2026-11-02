@@ -145,7 +145,10 @@ By default everything lives in `.jobscraper/` in the folder where you run `js`:
 
 Override with `--data-dir PATH` or `JOBSCRAPER_DATA_DIR`. If an older
 `%APPDATA%\JobScraper` (Windows) or `~/.local/share/jobscraper` (Linux) folder
-exists and the local folder has no session yet, it is imported once on first run.
+exists, it is imported once into a project folder that has no session yet. A
+project folder contains `.git`, `pyproject.toml`, or `AGENTS.md`. Import never
+overwrites existing files. In a Git repository, `.jobscraper/` must be ignored
+first; otherwise the import is skipped.
 
 Back up `config.json` and `data.db`. Do not copy `whatsapp-session.db` or
 `secrets.json` into a repository.

@@ -6,11 +6,13 @@ import logging
 import logging.handlers
 import os
 import shutil
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 DATA_DIR_NAME = ".jobscraper"
+_IMPORT_MARKERS = (".git", "pyproject.toml", "AGENTS.md")
 
 
 def _legacy_data_root() -> Path | None:
@@ -22,17 +24,61 @@ def _legacy_data_root() -> Path | None:
     return Path(xdg) / "jobscraper" if xdg else Path.home() / ".local" / "share" / "jobscraper"
 
 
+def _git_worktree(base: Path) -> Path | None:
+    """Return the nearest Git worktree root, if any."""
+    for candidate in (base, *base.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _git_ignores(base: Path, target: Path) -> bool:
+    """True when target is ignored, or when base is outside a Git worktree.
+
+    A false result means the import must not copy the WhatsApp session or
+    secrets.json, so they cannot be committed by accident.
+    """
+    if _git_worktree(base) is None:
+        return True
+    # Probe a child path: a trailing-slash .gitignore pattern such as
+    # `.jobscraper/` does not match the directory until it exists, but it
+    # does match files beneath it.
+    probe = target / "whatsapp-session.db"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(base), "check-ignore", "-q", "--", str(probe)],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def _copy_missing(legacy: Path, root: Path) -> None:
+    """Copy legacy files that do not exist yet. Never overwrite."""
+    for source in legacy.rglob("*"):
+        if not source.is_file():
+            continue
+        target = root / source.relative_to(legacy)
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+
+
 def _import_legacy(root: Path) -> None:
     """Copy an old per-user data folder into a project folder, once.
 
     Only project folders are considered, so running `js` in a random directory
-    cannot scatter copies of the WhatsApp session.
+    cannot scatter copies of the WhatsApp session. Existing files are never
+    overwritten. In a Git worktree the target directory must already be
+    ignored, otherwise the import is skipped.
     """
     base = root.parent
-    if not any(
-        (base / marker).exists()
-        for marker in (".git", "pyproject.toml", "AGENTS.md")
-    ):
+    if not any((base / marker).exists() for marker in _IMPORT_MARKERS):
+        return
+    if not _git_ignores(base, root):
         return
     legacy = _legacy_data_root()
     if legacy is None or legacy == root or not legacy.is_dir():
@@ -42,7 +88,7 @@ def _import_legacy(root: Path) -> None:
     if not (legacy / "whatsapp-session.db").exists():
         return
     try:
-        shutil.copytree(legacy, root, dirs_exist_ok=True)
+        _copy_missing(legacy, root)
     except OSError:
         pass
 

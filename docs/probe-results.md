@@ -144,4 +144,4 @@ The earlier pre-auth timeout process hung and had to be killed. That was before 
 
 ## Verdict
 
-Phase 0 passes for the fetch-only design. Proceed to Phase 1 with `neonize==0.5.2`, a separate session database, a scheduled `js sync`, and server-ID cursor pagination.
+Phase 0 passes for the fetch-only design. Proceed to Phase 1 with `neonize==0.5.2`, a separate session database, a scheduled `js fetch`, and server-ID cursor pagination.

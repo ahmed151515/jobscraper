@@ -530,18 +530,18 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     if result.skipped or result.channels_total == 0:
         return EXIT_OK
 
-    try:
-        validate_config(config, require_filter=True)
-    except ConfigError as exc:
-        print(f"Classification: {config.filter_mode} skipped - {exc}")
-        print("New Posts stay Pending.")
-        return EXIT_OK
-
     if config.classify_when != "on_fetch":
         print(
             f"Classification: {config.filter_mode}, manual. "
             "Run `js classify` when ready."
         )
+        return EXIT_OK
+
+    try:
+        validate_config(config, require_filter=True)
+    except ConfigError as exc:
+        print(f"Classification: {config.filter_mode} skipped - {exc}")
+        print("New Posts stay Pending.")
         return EXIT_OK
 
     print(f"Classification: {config.filter_mode}, on_fetch.")
