@@ -8,7 +8,7 @@ import os
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TextIO
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -89,6 +89,42 @@ def _print_fetch_result(result: FetchResult) -> None:
         print(result.message)
     for error in result.errors:
         print(f"  Channel error: {error}")
+
+
+class _ClassifyProgress:
+    """Render classification progress without adding a dependency."""
+
+    def __init__(self, stream: TextIO | None = None) -> None:
+        self.stream = stream or sys.stdout
+        self.tty = bool(getattr(self.stream, "isatty", lambda: False)())
+        self.last_done = -1
+        self.width = 0
+
+    def __call__(
+        self, done: int, total: int, note: str, result: ClassifyResult
+    ) -> None:
+        if not self.tty and done not in (0, total) and done - self.last_done < 10:
+            return
+        percent = int(done * 100 / total) if total else 100
+        line = (
+            f"Classify: {done}/{total} ({percent}%) | "
+            f"matched {result.matched}, rejected {result.rejected}, "
+            f"failed {result.failed}"
+        )
+        if note:
+            line += f" | {note}"
+        if self.tty:
+            self.width = max(self.width, len(line))
+            self.stream.write("\r" + line.ljust(self.width))
+        else:
+            self.stream.write(line + "\n")
+        self.stream.flush()
+        self.last_done = done
+
+    def finish(self) -> None:
+        if self.tty and self.width:
+            self.stream.write("\n")
+            self.stream.flush()
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -513,12 +549,15 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     if config.classify_when != "on_fetch":
         print("Classification: manual. Run `js classify` when ready.")
         return EXIT_OK
+    progress = _ClassifyProgress()
     try:
-        classified = run_classify(paths, config, db)
+        classified = run_classify(paths, config, db, progress=progress)
     except ConfigError as exc:
         print(f"Classification skipped: {exc}")
         print("Fetch completed; Posts remain Pending.")
         return EXIT_OK
+    finally:
+        progress.finish()
     print(classified.message)
     return EXIT_OK
 
@@ -528,7 +567,13 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
     paths, config = _paths_and_config(args)
     db = _db(paths)
-    result: ClassifyResult = run_classify(paths, config, db)
+    progress = _ClassifyProgress()
+    try:
+        result: ClassifyResult = run_classify(
+            paths, config, db, progress=progress
+        )
+    finally:
+        progress.finish()
     print(result.message)
     return EXIT_OK
 
@@ -723,7 +768,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="classify Pending and Failed Posts",
         description=(
             "Apply the current Filter to Pending and Failed Posts. Never "
-            "connects to WhatsApp. Refuses to run without a complete Filter."
+            "connects to WhatsApp. Shows progress while it works and refuses "
+            "to run without a complete Filter."
         ),
     )
     classify.set_defaults(func=cmd_classify)

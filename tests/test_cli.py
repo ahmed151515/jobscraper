@@ -124,6 +124,48 @@ def test_channel_picker_cancel(monkeypatch):
     assert cli._channel_picker(channels) is None
 
 
+def test_classify_progress_non_tty_prints_key_lines():
+    from jobscraper.cli import _ClassifyProgress
+    from jobscraper.models import ClassifyResult
+
+    stream = io.StringIO()
+    progress = _ClassifyProgress(stream)
+    result = ClassifyResult(total=12)
+
+    progress(0, 12, "", result)
+    progress(3, 12, "", result)
+    progress(10, 12, "", result)
+    progress(12, 12, "", result)
+
+    lines = stream.getvalue().splitlines()
+    assert len(lines) == 3
+    assert "0/12" in lines[0]
+    assert "10/12" in lines[1]
+    assert "12/12" in lines[2]
+
+
+def test_classify_progress_tty_overwrites_line():
+    from jobscraper.cli import _ClassifyProgress
+    from jobscraper.models import ClassifyResult
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    stream = Tty()
+    progress = _ClassifyProgress(stream)
+    result = ClassifyResult(total=2)
+
+    progress(0, 2, "", result)
+    progress(1, 2, "AI request 1/2", result)
+    progress(2, 2, "", result)
+    progress.finish()
+
+    value = stream.getvalue()
+    assert value.count("\r") == 3
+    assert value.endswith("\n")
+
+
 def test_config_without_subcommand_explains_settings(app_paths, capsys):
     code = main(["--data-dir", str(app_paths.root), "config"])
     out = capsys.readouterr().out

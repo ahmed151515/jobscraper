@@ -28,6 +28,53 @@ def test_keyword_classification(app_paths, config, db):
     assert db.counts().unreviewed == 1
 
 
+def test_keyword_classification_reports_progress(app_paths, config, db):
+    _seed(db)
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+    updates = []
+
+    def progress(done, total, note, result):
+        updates.append((done, total, note, result.matched, result.rejected))
+
+    run_classify(app_paths, config, db, progress=progress)
+
+    assert updates[0][:3] == (0, 2, "")
+    assert updates[-1] == (2, 2, "", 1, 1)
+
+
+def test_ai_classification_reports_batch_progress(app_paths, config, db):
+    _seed(db)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake"
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+
+    class FakeClient:
+        def __init__(self, ai_config):
+            pass
+
+        def classify_batch(self, posts):
+            return [AIResult("Backend" in item["content"], "fake") for item in posts]
+
+    updates = []
+
+    def progress(done, total, note, result):
+        updates.append((done, total, note))
+
+    run_classify(
+        app_paths,
+        config,
+        db,
+        ai_client_factory=FakeClient,
+        progress=progress,
+    )
+
+    assert updates[0] == (0, 2, "")
+    assert (0, 2, "AI request 1/1") in updates
+    assert updates[-1] == (2, 2, "")
+
+
 def test_ai_success(app_paths, config, db):
     _seed(db)
     set_filter_prompt(config, "Only backend jobs")
