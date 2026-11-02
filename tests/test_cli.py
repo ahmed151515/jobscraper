@@ -124,13 +124,49 @@ def test_channel_picker_cancel(monkeypatch):
     assert cli._channel_picker(channels) is None
 
 
-def test_config_without_subcommand_shows_config(app_paths, capsys):
+def test_config_without_subcommand_explains_settings(app_paths, capsys):
     code = main(["--data-dir", str(app_paths.root), "config"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "How to edit" in out
+    assert "fetch.interval_minutes = 15" in out
+    assert "classify.when = on_fetch" in out
+    assert "filter.mode = keywords" in out
+    assert "ai.api_key" in out
+    assert "js config set fetch.interval_minutes 30" in out
+
+
+def test_config_help_subcommand_explains_settings(app_paths, capsys):
+    code = main(["--data-dir", str(app_paths.root), "config", "help"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "web.port = 8765" in out
+    assert "Range 1-65535" in out
+
+
+def test_config_show_prints_raw_json(app_paths, capsys):
+    code = main(["--data-dir", str(app_paths.root), "config", "show"])
     out = capsys.readouterr().out
 
     assert code == 0
     assert '"interval_minutes": 15' in out
     assert '"classify"' in out
+
+
+def test_config_reference_does_not_print_secret(app_paths, monkeypatch, capsys):
+    from jobscraper.config import save_api_key
+
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    save_api_key(app_paths, "super-secret")
+
+    code = main(["--data-dir", str(app_paths.root), "config"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "super-secret" not in out
+    assert "(set in secrets.json)" in out
 
 
 def test_filter_without_subcommand_shows_filter(app_paths, config, capsys):

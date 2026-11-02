@@ -97,6 +97,9 @@ js status
 js --version
 ```
 
+`js config` with no subcommand explains every setting, its allowed values, its
+default, and the command that changes it. `js config show` prints raw JSON.
+
 `js fetch` stores Posts and can run classification immediately when
 `classify.when = on_fetch`. Set it to `manual` to leave Posts Pending until you
 run `js classify`. Fetching does not require a Filter; classification does.

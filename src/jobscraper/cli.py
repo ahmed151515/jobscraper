@@ -25,6 +25,7 @@ from .config import (
     edit_config_file,
     edit_text_in_editor,
     effective_keywords,
+    get_api_key,
     load_config,
     save_api_key,
     save_config,
@@ -352,9 +353,95 @@ def cmd_filter(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _config_reference(paths: AppPaths, config: Config) -> str:
+    keywords = ", ".join(effective_keywords(config)) or "(empty)"
+    prompt = "(set)" if config.filter_ai_prompt.strip() else "(empty)"
+    if os.environ.get("JOBSCRAPER_AI_API_KEY", "").strip():
+        api_key = "(set via environment)"
+    elif get_api_key(paths):
+        api_key = "(set in secrets.json)"
+    else:
+        api_key = "(not set)"
+    lines = [
+        f"Config:  {paths.config}",
+        f"Secrets: {paths.secrets}",
+        "",
+        "How to edit",
+        "  js config set KEY VALUE      set one setting (validated before saving)",
+        "  js config edit               open config.json in your editor",
+        "  js config show               print raw config.json",
+        "  js config validate           check config.json",
+        "  js config path               print the config file path",
+        "  js config set ai.api_key -   read the AI key from stdin",
+        "",
+        "Filter shortcuts",
+        '  js filter set --include "backend,full stack"',
+        "  js filter edit               edit keywords in your editor",
+        "  js filter mode keywords|ai   switch the active Filter mode",
+        "  js filter ai --prompt TEXT   or --edit",
+        "  js filter show               show the current Filter",
+        "",
+        "Settings",
+        f"  fetch.interval_minutes = {config.fetch_interval_minutes}",
+        "    Minutes between scheduled fetches. Range 5-1440; default 15.",
+        "    Change: js config set fetch.interval_minutes 30",
+        "    Apply:  js schedule install",
+        "",
+        f"  classify.when = {config.classify_when}",
+        "    on_fetch: js fetch classifies new Posts automatically.",
+        "    manual:   new Posts stay Pending until js classify.",
+        "    Change: js config set classify.when manual",
+        "",
+        f"  filter.mode = {config.filter_mode}",
+        "    keywords: any keyword match. ai: ask the AI endpoint.",
+        "    The two modes are exclusive.",
+        "    Change: js filter mode ai",
+        "",
+        f"  filter.keywords = {keywords}",
+        "    Include-only list; case-insensitive whole-word matches.",
+        '    Change: js filter set --include "backend,full stack"',
+        "",
+        f"  filter.ai_prompt = {prompt}",
+        "    Criteria sent to the AI model in AI mode.",
+        "    Change: js filter ai --edit",
+        "",
+        f"  ai.base_url = {config.ai_base_url}",
+        "    OpenAI-compatible endpoint. Required in AI mode.",
+        "    Change: js config set ai.base_url http://127.0.0.1:11434/v1",
+        "",
+        f"  ai.model = {config.ai_model or '(empty)'}",
+        "    Model ID for the endpoint. Required in AI mode.",
+        "    Change: js config set ai.model qwen2.5:7b",
+        "",
+        f"  ai.api_key = {api_key}",
+        "    Stored in secrets.json, never in config.json.",
+        "    Change: js config set ai.api_key -",
+        "    Env:    JOBSCRAPER_AI_API_KEY overrides the saved key.",
+        "",
+        f"  web.host = {config.web_host}",
+        "    Address for js ui. Keep 127.0.0.1 for local-only access.",
+        "    Change: js config set web.host 127.0.0.1",
+        "",
+        f"  web.port = {config.web_port}",
+        "    Port for js ui. Range 1-65535; default 8765.",
+        "    Change: js config set web.port 9000",
+        "",
+        "Read-only (managed automatically)",
+        f"  schema_version = {config.schema_version}",
+        f"  filter.version = {config.filter_version}",
+        "    Bumped when the Filter changes; stored on each classification.",
+        f"  filter.fingerprint = {config.filter_fingerprint}",
+        "    Hash of the Filter; detects manual edits.",
+    ]
+    return "\n".join(lines)
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args, create=True)
-    command = args.config_command or "show"
+    command = args.config_command or "help"
+    if command == "help":
+        print(_config_reference(paths, config))
+        return EXIT_OK
     if command == "show":
         print(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK
@@ -596,6 +683,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     config_sub = config.add_subparsers(dest="config_command", metavar="SUBCOMMAND")
+    config_sub.add_parser(
+        "help",
+        help="explain every setting and its options",
+        description=(
+            "Explain every config.json setting, its allowed values, its "
+            "default, and the command that changes it."
+        ),
+    )
     config_set = config_sub.add_parser(
         "set",
         help="set one dotted setting",
