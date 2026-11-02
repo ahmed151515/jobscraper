@@ -13,6 +13,7 @@ from pathlib import Path
 
 DATA_DIR_NAME = ".jobscraper"
 _IMPORT_MARKERS = (".git", "pyproject.toml", "AGENTS.md")
+_IMPORT_MARKER = ".legacy-imported"
 
 
 def _legacy_data_root() -> Path | None:
@@ -73,14 +74,34 @@ def _copy_missing(legacy: Path, root: Path) -> None:
     leaves no session behind, so the next run retries instead of treating a
     partial copy as complete.
     """
-    files = [source for source in legacy.rglob("*") if source.is_file()]
+    files = [
+        source
+        for source in legacy.rglob("*")
+        if source.is_file() and source.name != _IMPORT_MARKER
+    ]
     files.sort(key=lambda source: source.name == "whatsapp-session.db")
     for source in files:
         target = root / source.relative_to(legacy)
         if target.exists():
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
+        if source.name == "whatsapp-session.db":
+            _copy_session_atomic(source, target)
+        else:
+            shutil.copy2(source, target)
+
+
+def _copy_session_atomic(source: Path, target: Path) -> None:
+    """Copy the session through a temporary file so a partial copy is unusable."""
+    temporary = target.with_name(target.name + ".importing")
+    try:
+        shutil.copy2(source, temporary)
+        os.replace(temporary, target)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _import_legacy(root: Path) -> None:
@@ -99,10 +120,18 @@ def _import_legacy(root: Path) -> None:
         return
     if (root / "whatsapp-session.db").exists():
         return
+    marker = root / _IMPORT_MARKER
+    if marker.exists():
+        return
     if not _git_ignores(base, root):
         return
     try:
         _copy_missing(legacy, root)
+    except OSError:
+        return
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        marker.write_text("imported\n", encoding="utf-8")
     except OSError:
         pass
 

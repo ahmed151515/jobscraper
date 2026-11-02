@@ -88,15 +88,15 @@ def _fetch_whatsapp(
             cursor = int(channel.get("last_server_id", 0) or 0)
             try:
                 max_server_id = cursor
-                saved_page = False
-                channel_new = 0
+                page_saved = False
+                new_for_channel = 0
 
                 def persist_page(page: list) -> None:
-                    nonlocal max_server_id, saved_page, channel_new
+                    nonlocal max_server_id, page_saved, new_for_channel
                     count = db.save_page(jid, page, advance_cursor=False)
                     result.new_posts += count
-                    channel_new += count
-                    saved_page = True
+                    new_for_channel += count
+                    page_saved = True
                     if page:
                         max_server_id = max(
                             max_server_id,
@@ -106,13 +106,13 @@ def _fetch_whatsapp(
                 items = _collect_pages(
                     session, jid, cursor, on_page=persist_page
                 )
-                if not saved_page:
+                if not page_saved:
                     db.save_page(jid, [], advance_cursor=False)
-                db.advance_channel_cursor(jid, max_server_id)
+                db.finish_channel_fetch(jid, max_server_id)
                 result.channels_ok += 1
                 print(
                     f"[{index + 1}/{len(channels)}] {name}: "
-                    f"{channel_new} new, {len(items)} fetched"
+                    f"{new_for_channel} new, {len(items)} fetched"
                 )
                 if index + 1 < len(channels):
                     time.sleep(CHANNEL_DELAY_SECONDS)

@@ -36,12 +36,14 @@ def render_status(
         )
     else:
         prompt = config.filter_ai_prompt.strip()
-        lines.append("AI prompt: " + (prompt if prompt else "(not configured)"))
         lines.append(
-            f"AI: {config.ai_base_url or '(not configured)'} / "
-            f"{config.ai_model or '(not configured)'}"
+            "AI prompt: " + (prompt if prompt else "(not configured)")
         )
 
+    lines.append(
+        f"AI: {config.ai_base_url or '(not configured)'} / "
+        f"{config.ai_model or '(not configured)'}"
+    )
     lines.extend(
         [
             f"Classify when: {config.classify_when}",

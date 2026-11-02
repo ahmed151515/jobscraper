@@ -109,6 +109,43 @@ def test_legacy_import_without_session_copies_config_and_data(
     assert not (created.root / "whatsapp-session.db").exists()
 
 
+def test_legacy_import_runs_once_without_session(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    legacy = _legacy(tmp_path)
+    (legacy / "whatsapp-session.db").unlink()
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    created = paths_module.AppPaths.create()
+    (created.root / "config.json").unlink()
+
+    paths_module.AppPaths.create()
+
+    assert not (created.root / "config.json").exists()
+    assert (created.root / ".legacy-imported").exists()
+
+
+def test_legacy_import_does_not_leave_a_partial_session(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    legacy = _legacy(tmp_path)
+    real_copy = paths_module.shutil.copy2
+
+    def interrupted(source, target):
+        if Path(source).name == "whatsapp-session.db":
+            Path(target).write_bytes(b"partial")
+            raise OSError("interrupted")
+        real_copy(source, target)
+
+    monkeypatch.setattr(paths_module.shutil, "copy2", interrupted)
+    monkeypatch.setattr(paths_module, "_legacy_data_root", lambda: legacy)
+    monkeypatch.chdir(project)
+
+    created = paths_module.AppPaths.create()
+
+    assert not (created.root / "whatsapp-session.db").exists()
+    assert not (created.root / "whatsapp-session.db.importing").exists()
+
+
 def test_legacy_import_copies_session_last(tmp_path, monkeypatch):
     project = _project(tmp_path)
     legacy = _legacy(tmp_path)

@@ -210,7 +210,37 @@ class Database:
                     (digest, channel_jid, server_id, now),
                 )
 
-            if max_server_id and advance_cursor:
+            if advance_cursor:
+                if max_server_id:
+                    connection.execute(
+                        """
+                        UPDATE channels
+                        SET last_server_id=MAX(last_server_id, ?),
+                            last_fetched_at=?,
+                            last_error=NULL
+                        WHERE jid=?
+                        """,
+                        (max_server_id, now, channel_jid),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE channels SET last_fetched_at=?, last_error=NULL "
+                        "WHERE jid=?",
+                        (now, channel_jid),
+                    )
+        return new_posts
+
+    def finish_channel_fetch(
+        self,
+        channel_jid: str,
+        server_id: int,
+        *,
+        fetched_at: int | None = None,
+    ) -> None:
+        """Mark a Channel fetch complete and advance its cursor."""
+        now = fetched_at or utc_now()
+        with self.transaction() as connection:
+            if server_id > 0:
                 connection.execute(
                     """
                     UPDATE channels
@@ -219,28 +249,14 @@ class Database:
                         last_error=NULL
                     WHERE jid=?
                     """,
-                    (max_server_id, now, channel_jid),
+                    (int(server_id), now, channel_jid),
                 )
             else:
                 connection.execute(
-                    "UPDATE channels SET last_fetched_at=?, last_error=NULL WHERE jid=?",
+                    "UPDATE channels SET last_fetched_at=?, last_error=NULL "
+                    "WHERE jid=?",
                     (now, channel_jid),
                 )
-        return new_posts
-
-    def advance_channel_cursor(self, channel_jid: str, server_id: int) -> None:
-        """Advance a Channel cursor after all fetched pages are stored."""
-        if server_id <= 0:
-            return
-        with self.transaction() as connection:
-            connection.execute(
-                """
-                UPDATE channels
-                SET last_server_id=MAX(last_server_id, ?)
-                WHERE jid=?
-                """,
-                (int(server_id), channel_jid),
-            )
 
     # Runs --------------------------------------------------------------
 

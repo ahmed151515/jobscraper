@@ -413,6 +413,24 @@ def test_status_survives_scheduler_error(app_paths, config, monkeypatch, capsys)
     assert "Pending:" in out
 
 
+def test_status_shows_ai_endpoint_in_keyword_mode(
+    app_paths, config, monkeypatch, capsys
+):
+    config.ai_base_url = "http://127.0.0.1:9999/v1"
+    config.ai_model = "test-model"
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, config: "Schedule: not installed",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "status"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "AI: http://127.0.0.1:9999/v1 / test-model" in out
+
+
 def test_schedule_without_subcommand_shows_status(app_paths, config, monkeypatch, capsys):
     monkeypatch.setattr(
         "jobscraper.cli.schedule_status",

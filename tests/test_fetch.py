@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import threading
 
+import pytest
 from filelock import FileLock
 
-from jobscraper.errors import FetchLocked
+from jobscraper.errors import FetchLocked, WhatsAppError
 from jobscraper.fetch import _collect_pages, run_fetch
 from jobscraper.models import ChannelInfo, FetchedItem
 
@@ -56,6 +57,23 @@ def test_collect_until_cursor():
     assert session.calls == [0, 106]
 
 
+def test_collect_pages_refuses_to_skip_an_endless_backlog():
+    class Endless:
+        def __init__(self):
+            self.calls = 0
+
+        def fetch_page(self, channel_jid, count, before):
+            self.calls += 1
+            high = 100_000 - self.calls * count
+            return [
+                FetchedItem(channel_jid, high - offset, f"Post {high - offset}", True)
+                for offset in range(count)
+            ]
+
+    with pytest.raises(WhatsAppError, match="cursor not advanced"):
+        _collect_pages(Endless(), "a@newsletter", 1)
+
+
 def test_run_fetch_persists_and_stops(app_paths, config, db):
     db.sync_channels([ChannelInfo("a@newsletter", "A")])
     db.set_channel_enabled("a@newsletter", True)
@@ -84,6 +102,7 @@ def test_run_fetch_keeps_first_page_when_second_page_save_fails(
             FetchedItem("a@newsletter", number, "", False)
             for number in range(1, 6)
         ],
+        fetched_at=123,
     )
     assert db.list_channels()[0]["last_server_id"] == 5
 
@@ -112,6 +131,7 @@ def test_run_fetch_keeps_first_page_when_second_page_save_fails(
     assert db.counts().pending == 50
     channel = db.list_channels()[0]
     assert channel["last_server_id"] == 5
+    assert channel["last_fetched_at"] == 123
     assert "disk full" in (channel["last_error"] or "")
 
 
