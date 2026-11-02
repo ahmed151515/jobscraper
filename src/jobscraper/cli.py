@@ -293,7 +293,8 @@ def cmd_channels(args: argparse.Namespace) -> int:
 
 def cmd_filter(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args)
-    if args.filter_command == "set":
+    command = args.filter_command or "show"
+    if command == "set":
         if not args.include.strip():
             raise CliError("keyword list is empty")
         set_filter_keywords(
@@ -303,7 +304,7 @@ def cmd_filter(args: argparse.Namespace) -> int:
         print(f"Saved {len(effective_keywords(config))} keyword(s).")
         if config.filter_mode == "ai":
             print("Filter mode is still AI. Run `js filter mode keywords` to use them.")
-    elif args.filter_command == "edit":
+    elif command == "edit":
         text = edit_text_in_editor("\n".join(config.filter_keywords) + "\n")
         keywords = [line.strip() for line in text.splitlines() if line.strip()]
         if not keywords:
@@ -311,7 +312,7 @@ def cmd_filter(args: argparse.Namespace) -> int:
         set_filter_keywords(config, keywords)
         save_config(paths, config)
         print(f"Saved {len(effective_keywords(config))} keyword(s).")
-    elif args.filter_command == "mode":
+    elif command == "mode":
         set_filter_mode(config, args.mode)
         save_config(paths, config)
         print(f"Filter mode: {config.filter_mode}")
@@ -321,7 +322,7 @@ def cmd_filter(args: argparse.Namespace) -> int:
                 "call the AI model.\nFor a local model or cost control, run:\n"
                 "  js config set classify.when manual\n  js classify"
             )
-    elif args.filter_command == "ai":
+    elif command == "ai":
         if args.prompt is not None:
             set_filter_prompt(config, args.prompt)
         elif args.edit:
@@ -334,7 +335,7 @@ def cmd_filter(args: argparse.Namespace) -> int:
         print("Saved AI prompt.")
         if config.filter_mode != "ai":
             print("Run `js filter mode ai` to switch to AI mode.")
-    elif args.filter_command == "show":
+    elif command == "show":
         print(f"Mode: {config.filter_mode}")
         print(f"Version: {config.filter_version}")
         if config.filter_mode == "keywords":
@@ -353,21 +354,22 @@ def cmd_filter(args: argparse.Namespace) -> int:
 
 def cmd_config(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args, create=True)
-    if args.config_command == "show":
+    command = args.config_command or "show"
+    if command == "show":
         print(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK
-    if args.config_command == "path":
+    if command == "path":
         print(paths.config)
         return EXIT_OK
-    if args.config_command == "validate":
+    if command == "validate":
         validate_config(config, require_filter=False)
         print("config.json is valid.")
         return EXIT_OK
-    if args.config_command == "edit":
+    if command == "edit":
         edit_config_file(paths)
         print(f"Saved {paths.config}")
         return EXIT_OK
-    if args.config_command == "set":
+    if command == "set":
         key = args.key.strip()
         value = args.value
         if key == "ai.api_key":
@@ -446,13 +448,14 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 def cmd_schedule(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args)
-    if args.schedule_command == "install":
+    command = args.schedule_command or "status"
+    if command == "install":
         print(install(paths, config))
-    elif args.schedule_command == "status":
+    elif command == "status":
         print(schedule_status(paths, config))
-    elif args.schedule_command == "print":
+    elif command == "print":
         print(print_plan(paths, config))
-    elif args.schedule_command == "remove":
+    elif command == "remove":
         print(remove(paths))
     return EXIT_OK
 
@@ -485,7 +488,7 @@ Everyday:
   js fetch                    fetch and classify
   js classify                 classify Pending/Failed Posts only
   js status                   counts, runs, Channel progress, errors
-  js schedule install         run `js fetch` every 15 minutes
+  js schedule install         install the fetch schedule (default 15 min)
 
 Data lives in .jobscraper/ in the current folder. Override with
 --data-dir PATH or JOBSCRAPER_DATA_DIR.

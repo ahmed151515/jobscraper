@@ -109,9 +109,17 @@ run `js classify`. Fetching does not require a Filter; classification does.
 - Linux: systemd user timer `jobscraper-fetch.timer` (or use the cron line from
   `js schedule print`)
 
-The interval comes from `fetch.interval_minutes` (5-1440, default 15). Changing
-the interval does not silently modify the OS schedule; run `js schedule install`
-again to apply it. `js schedule status` reports a mismatch.
+The interval comes from `fetch.interval_minutes` (5-1440, default 15). To change
+it:
+
+```powershell
+js config set fetch.interval_minutes 30
+js schedule install
+```
+
+Changing the interval does not silently modify the OS schedule; run
+`js schedule install` again to apply it. `js schedule status` reports the
+configured interval and a mismatch.
 
 The schedule runs only `js fetch`. If `classify.when = manual`, no AI model is
 started by the schedule.

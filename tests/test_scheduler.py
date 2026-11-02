@@ -91,6 +91,20 @@ def test_windows_print_plan_shows_task_xml_and_command(tmp_path):
     assert "Register-ScheduledTask" not in output
 
 
+def test_linux_status_not_installed_reports_config_interval(tmp_path, monkeypatch):
+    paths = AppPaths.create(tmp_path / "data dir").ensure()
+    config = load_config(paths, create=True)
+    config.fetch_interval_minutes = 20
+
+    monkeypatch.setattr(scheduler, "_systemd_dir", lambda: tmp_path / "missing")
+    monkeypatch.setattr(scheduler, "os", SimpleNamespace(name="posix"))
+
+    output = scheduler.status(paths, config)
+
+    assert "Schedule: not installed" in output
+    assert "Config interval: 20 minutes" in output
+
+
 def test_linux_status_reports_interval_mismatch(tmp_path, monkeypatch):
     paths = AppPaths.create(tmp_path / "data dir").ensure()
     config = load_config(paths, create=True)

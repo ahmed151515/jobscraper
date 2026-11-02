@@ -279,7 +279,10 @@ def status(paths: AppPaths, config: Config) -> str:
         output = _powershell(_windows_status_script())
         lines = [line for line in output.splitlines() if line.strip()]
         if "installed=false" in lines:
-            return "Schedule: not installed."
+            return (
+                f"Schedule: not installed. Config interval: {interval} minutes.\n"
+                "Run `js schedule install` to create it."
+            )
         installed_interval = ""
         for line in lines:
             if line.startswith("interval_minutes="):
@@ -294,7 +297,10 @@ def status(paths: AppPaths, config: Config) -> str:
 
     timer = _systemd_dir() / SYSTEMD_TIMER
     if not timer.exists():
-        return "Schedule: not installed."
+        return (
+            f"Schedule: not installed. Config interval: {interval} minutes.\n"
+            "Run `js schedule install` to create it."
+        )
     enabled = _run_systemctl("is-enabled", SYSTEMD_TIMER)
     active = _run_systemctl("is-active", SYSTEMD_TIMER)
     timer_text = timer.read_text(encoding="utf-8")

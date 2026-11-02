@@ -122,3 +122,52 @@ def test_channel_picker_cancel(monkeypatch):
     monkeypatch.setattr(cli, "_ask_channel_checkbox", lambda _channels: None)
 
     assert cli._channel_picker(channels) is None
+
+
+def test_config_without_subcommand_shows_config(app_paths, capsys):
+    code = main(["--data-dir", str(app_paths.root), "config"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert '"interval_minutes": 15' in out
+    assert '"classify"' in out
+
+
+def test_filter_without_subcommand_shows_filter(app_paths, config, capsys):
+    code = main(["--data-dir", str(app_paths.root), "filter"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Mode: keywords" in out
+
+
+def test_schedule_without_subcommand_shows_status(app_paths, config, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, config: f"Schedule: not installed. Config interval: {config.fetch_interval_minutes} minutes.",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "schedule"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Config interval: 15 minutes" in out
+
+
+def test_schedule_install_uses_config_interval(app_paths, config, monkeypatch, capsys):
+    config.fetch_interval_minutes = 30
+    save_config(app_paths, config)
+    captured: dict[str, int] = {}
+
+    def fake_install(paths, cfg):
+        captured["interval"] = cfg.fetch_interval_minutes
+        return f"Installed every {cfg.fetch_interval_minutes} minutes."
+
+    monkeypatch.setattr("jobscraper.cli.install", fake_install)
+
+    code = main(["--data-dir", str(app_paths.root), "schedule", "install"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert captured["interval"] == 30
+    assert "Installed every 30 minutes." in out
