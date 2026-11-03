@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import io
 
-from jobscraper.cli import main
+from jobscraper.cli import build_parser, main
 from jobscraper.config import load_secrets, save_config
 from jobscraper.models import FetchResult
 from jobscraper.paths import default_data_root
@@ -35,6 +36,25 @@ def test_no_command_prints_full_help(capsys):
     assert "Typical first run" in out
     assert "js fetch" in out
     assert "Data lives in .jobscraper/" in out
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    action = next(
+        (item for item in parser._actions if isinstance(item, argparse._SubParsersAction)),
+        None,
+    )
+    return action.choices if action else {}
+
+
+def test_every_subcommand_has_a_description():
+    missing: list[str] = []
+    for name, subparser in _subcommands(build_parser()).items():
+        if not subparser.description:
+            missing.append(name)
+        for child_name, child in _subcommands(subparser).items():
+            if not child.description:
+                missing.append(f"{name} {child_name}")
+    assert missing == []
 
 
 def test_ui_does_not_import_legacy(tmp_path, monkeypatch):

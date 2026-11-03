@@ -14,9 +14,11 @@
 
 **Data directory:** `.probe-data-2` (scratch, excluded from git)
 
-**Test Channel:** `Test`, JID `120363…572@newsletter`
+**Test Channel:** `Test`, JID `<redacted>@newsletter`
 
-**Test account:** `2010…431@s.whatsapp.net`
+**Test account:** `<redacted>@s.whatsapp.net`
+
+**Identifiers:** redacted for publication.
 
 **FFmpeg:** not installed. `neonize` warns that media operations are unavailable. Text and caption fetching worked anyway.
 
@@ -53,7 +55,7 @@
 The first QR expired before it was scanned. A second attempt with a fresh `.probe-data-2` session succeeded.
 
 ```text
-Successfully paired 2010…431:1@s.whatsapp.net
+Successfully paired <redacted>:1@s.whatsapp.net
 Login event: success
 Successfully authenticated
 Session bytes: 262144
@@ -67,7 +69,7 @@ Every later command connected from the saved session without printing a QR. This
 ```text
 Subscribed Channels: 1
   [1] Test
-       jid=120363…572@newsletter subscribers=0 state=Type: ACTIVE
+       jid=<redacted>@newsletter subscribers=0 state=Type: ACTIVE
 ```
 
 Only already-followed Channels are listed. The probe cannot consume an invite link; the test Channel was followed manually on the test phone.

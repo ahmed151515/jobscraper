@@ -700,7 +700,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "The Filter decides which Posts become Matched. Keyword mode is "
             "include-only and any-match. AI mode uses a separate prompt and "
-            "an OpenAI-compatible endpoint. The two modes are exclusive."
+            "an OpenAI-compatible endpoint. The two modes are exclusive. "
+            "With no subcommand, shows the current Filter."
         ),
     )
     filter_sub = filt.add_subparsers(dest="filter_command", metavar="SUBCOMMAND")
@@ -720,7 +721,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="switch between keywords and AI",
         description="Switch the active Filter mode. Keywords are kept when you switch to AI.",
     )
-    filter_mode.add_argument("mode", choices=["keywords", "ai"])
+    filter_mode.add_argument(
+        "mode",
+        choices=["keywords", "ai"],
+        help="keywords: include-only any-match; ai: OpenAI-compatible classifier",
+    )
     filter_ai = filter_sub.add_parser(
         "ai",
         help="set the AI criteria prompt",
@@ -741,7 +746,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "config.json is the single source of truth for runtime settings: "
             "fetch interval, classify timing, Filter, AI endpoint, and web bind. "
-            "Secrets live in secrets.json and are never printed."
+            "Secrets live in secrets.json and are never printed. With no "
+            "subcommand, explains every setting."
         ),
     )
     config_sub = config.add_subparsers(dest="config_command", metavar="SUBCOMMAND")
@@ -758,17 +764,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="set one dotted setting",
         description=(
             "Set one value. Examples: fetch.interval_minutes, classify.when, "
-            "ai.base_url, ai.model, ai.api_key, web.port."
+            "ai.base_url, ai.model, ai.api_key, web.port. Run `js config help` "
+            "for every setting and its allowed values."
         ),
     )
     config_set.add_argument("key", help="dotted setting name")
     config_set.add_argument("value", nargs="?", help="value; use '-' to read ai.api_key from stdin")
     config_sub.add_parser(
-        "show", help="print effective settings as JSON (secrets hidden)"
+        "show",
+        help="print effective settings as JSON (secrets hidden)",
+        description=(
+            "Print the effective settings as JSON. Secrets are always hidden. "
+            "This does not change any file."
+        ),
     )
-    config_sub.add_parser("validate", help="check config.json")
-    config_sub.add_parser("edit", help="edit config.json in your editor")
-    config_sub.add_parser("path", help="print the config file path")
+    config_sub.add_parser(
+        "validate",
+        help="check config.json",
+        description=(
+            "Check config.json and report invalid values. This does not change "
+            "any file."
+        ),
+    )
+    config_sub.add_parser(
+        "edit",
+        help="edit config.json in your editor",
+        description="Open config.json in $VISUAL/$EDITOR (Notepad on Windows).",
+    )
+    config_sub.add_parser(
+        "path",
+        help="print the config file path",
+        description="Print the absolute path to config.json and exit.",
+    )
     config.set_defaults(func=cmd_config)
 
     fetch = sub.add_parser(
@@ -800,17 +827,38 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Install, inspect, print, or remove the OS-level schedule that runs "
             "`js fetch` at fetch.interval_minutes. Changing the interval in "
-            "config does not rewrite the OS task until you run install again."
+            "config does not rewrite the OS task until you run install again. "
+            "With no subcommand, shows status."
         ),
     )
     schedule_sub = schedule.add_subparsers(dest="schedule_command", metavar="SUBCOMMAND")
-    for name, help_text in (
-        ("install", "create or update the OS schedule"),
-        ("status", "show installed interval and command"),
-        ("print", "print the task XML/units without changing anything"),
-        ("remove", "remove the Job Scraper schedule"),
+    for name, help_text, description in (
+        (
+            "install",
+            "create or update the OS schedule",
+            "Create or update the OS schedule for `js fetch` using "
+            "fetch.interval_minutes. Existing Posts and config are kept.",
+        ),
+        (
+            "status",
+            "show installed interval and command",
+            "Show whether the schedule is installed, its interval, its command, "
+            "and its last result. This does not change anything.",
+        ),
+        (
+            "print",
+            "print the task XML/units without changing anything",
+            "Print the Windows task XML or systemd unit and timer without "
+            "installing or changing the schedule.",
+        ),
+        (
+            "remove",
+            "remove the Job Scraper schedule",
+            "Remove the OS schedule. Posts, config, and Channel selection are "
+            "kept.",
+        ),
     ):
-        schedule_sub.add_parser(name, help=help_text)
+        schedule_sub.add_parser(name, help=help_text, description=description)
     schedule.set_defaults(func=cmd_schedule)
 
     ui = sub.add_parser(
@@ -819,7 +867,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Serve the review page on 127.0.0.1:8765 by default. Tabs: "
             "Unreviewed, Rejected, Failed, Reviewed. It never classifies and "
-            "never connects to WhatsApp."
+            "never connects to WhatsApp. Press Ctrl+C to stop the server."
         ),
     )
     ui.add_argument("--host", help="bind address (default 127.0.0.1)")
