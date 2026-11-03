@@ -96,6 +96,27 @@ def test_ai_success(app_paths, config, db):
     assert result.rejected == 1
 
 
+def test_ai_classification_uses_configured_timeout(app_paths, config, db):
+    _seed(db)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake"
+    config.ai_timeout_seconds = 240
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+    seen = []
+
+    class FakeClient:
+        def __init__(self, ai_config):
+            seen.append(ai_config)
+
+        def classify_batch(self, posts):
+            return [AIResult(False, "fake") for _ in posts]
+
+    run_classify(app_paths, config, db, ai_client_factory=FakeClient)
+
+    assert seen[0].timeout == 240
+
+
 def test_ai_failure_retries(app_paths, config, db):
     _seed(db)
     set_filter_prompt(config, "Only backend jobs")

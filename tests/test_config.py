@@ -62,3 +62,23 @@ def test_invalid_interval_rejected(app_paths):
     config = load_config(app_paths, create=True)
     with pytest.raises(ConfigError):
         set_config_value(config, "fetch.interval_minutes", "1")
+
+
+def test_ai_timeout_defaults_and_round_trips(app_paths):
+    config = load_config(app_paths, create=True)
+    assert config.ai_timeout_seconds == 180
+    assert config.to_dict()["ai"]["timeout_seconds"] == 180
+
+    set_config_value(config, "ai.timeout_seconds", "240")
+    save_config(app_paths, config)
+
+    loaded = load_config(app_paths)
+    assert loaded.ai_timeout_seconds == 240
+    assert loaded.to_dict()["ai"]["timeout_seconds"] == 240
+
+
+def test_ai_timeout_must_be_between_5_and_600(app_paths):
+    config = load_config(app_paths, create=True)
+    for value in ("4", "601", "soon"):
+        with pytest.raises(ConfigError):
+            set_config_value(config, "ai.timeout_seconds", value)

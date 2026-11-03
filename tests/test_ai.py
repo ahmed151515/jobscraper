@@ -50,3 +50,16 @@ def test_prompt_contains_criteria():
     )
     prompt = client._prompt([{"content": "Java"}])
     assert "Only backend jobs" in prompt
+
+
+def test_timeout_error_names_the_configured_limit(monkeypatch):
+    def timeout(request, timeout):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("jobscraper.ai.urllib.request.urlopen", timeout)
+    client = OpenAICompatibleClient(
+        AIConfig("http://localhost/v1", "test", "Only backend jobs", timeout=180)
+    )
+
+    with pytest.raises(AIError, match="180 seconds"):
+        client.classify_batch([{"content": "Java"}])

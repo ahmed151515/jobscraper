@@ -131,6 +131,7 @@ def _classify_ai(
         model=config.ai_model,
         criteria=config.filter_ai_prompt,
         api_key=get_api_key(paths),
+        timeout=float(config.ai_timeout_seconds),
     )
     client = ai_client_factory(ai_config)
     total = len(posts)

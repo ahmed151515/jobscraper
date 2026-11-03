@@ -83,7 +83,11 @@ class OpenAICompatibleClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
             raise AIError(f"AI HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except TimeoutError as exc:
+            raise AIError(
+                f"AI request timed out after {self.config.timeout:g} seconds"
+            ) from exc
+        except (urllib.error.URLError, OSError) as exc:
             raise AIError(f"AI request failed: {exc}") from exc
 
         try:

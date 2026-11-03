@@ -83,6 +83,7 @@ js config set fetch.interval_minutes 15
 js config set classify.when on_fetch|manual
 js config set ai.base_url "http://127.0.0.1:11434/v1"
 js config set ai.model "qwen2.5:7b"
+js config set ai.timeout_seconds 180
 js config set ai.api_key -          # read key from stdin
 js config show
 js config validate
@@ -100,6 +101,10 @@ js --version
 `js config` with no subcommand explains every setting, its allowed values, its
 default, and the command that changes it. `js config show` prints the effective
 settings as JSON.
+
+`ai.timeout_seconds` controls how long one AI request may take. The default is
+180 seconds and the allowed range is 5-600. Raise it when a local model needs
+more time for a batch.
 
 `js fetch` stores Posts and can run classification immediately when
 `classify.when = on_fetch`. It prints the active Filter mode and whether

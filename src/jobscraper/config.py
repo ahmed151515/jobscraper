@@ -16,6 +16,7 @@ from .paths import AppPaths
 
 CONFIG_VERSION = 1
 DEFAULT_INTERVAL = 15
+DEFAULT_AI_TIMEOUT = 180
 DEFAULT_WEB_PORT = 8765
 
 
@@ -35,6 +36,7 @@ class Config:
     filter_fingerprint: str = ""
     ai_base_url: str = "http://127.0.0.1:11434/v1"
     ai_model: str = ""
+    ai_timeout_seconds: int = DEFAULT_AI_TIMEOUT
     web_host: str = "127.0.0.1"
     web_port: int = DEFAULT_WEB_PORT
 
@@ -50,7 +52,11 @@ class Config:
                 "version": self.filter_version,
                 "fingerprint": self.filter_fingerprint,
             },
-            "ai": {"base_url": self.ai_base_url, "model": self.ai_model},
+            "ai": {
+                "base_url": self.ai_base_url,
+                "model": self.ai_model,
+                "timeout_seconds": self.ai_timeout_seconds,
+            },
             "web": {"host": self.web_host, "port": self.web_port},
         }
 
@@ -89,6 +95,9 @@ class Config:
                 filter_fingerprint=str(filt.get("fingerprint", "") or ""),
                 ai_base_url=str(ai.get("base_url", "") or ""),
                 ai_model=str(ai.get("model", "") or ""),
+                ai_timeout_seconds=int(
+                    ai.get("timeout_seconds", DEFAULT_AI_TIMEOUT)
+                ),
                 web_host=str(web.get("host", "127.0.0.1") or "127.0.0.1"),
                 web_port=int(web.get("port", DEFAULT_WEB_PORT)),
             )
@@ -195,6 +204,10 @@ def validate_config(config: Config, *, require_filter: bool = False) -> None:
         config.ai_model, str
     ):
         raise ConfigError("ai.base_url and ai.model must be strings")
+    if not isinstance(config.ai_timeout_seconds, int) or not (
+        5 <= config.ai_timeout_seconds <= 600
+    ):
+        raise ConfigError("ai.timeout_seconds must be an integer from 5 to 600")
     if not config.web_host:
         raise ConfigError("web.host must not be empty")
     if not isinstance(config.web_port, int) or not (1 <= config.web_port <= 65535):
@@ -235,6 +248,11 @@ def set_config_value(config: Config, key: str, value: str) -> None:
         config.ai_base_url = value.strip()
     elif key == "ai.model":
         config.ai_model = value.strip()
+    elif key == "ai.timeout_seconds":
+        try:
+            config.ai_timeout_seconds = int(value)
+        except ValueError as exc:
+            raise ConfigError("ai.timeout_seconds must be an integer") from exc
     elif key == "web.host":
         config.web_host = value.strip()
     elif key == "web.port":
@@ -256,7 +274,7 @@ def set_config_value(config: Config, key: str, value: str) -> None:
         raise ConfigError(
             "unknown setting. Supported: fetch.interval_minutes, classify.when, "
             "filter.mode, filter.keywords, filter.ai_prompt, ai.base_url, "
-            "ai.model, web.host, web.port, ai.api_key"
+            "ai.model, ai.timeout_seconds, web.host, web.port, ai.api_key"
         )
     validate_config(config)
 

@@ -2,7 +2,7 @@
 
 Version 1.5 - 2026-11-01
 
-Status: Phase 0 PASSED on 2026-10-28 against a real Channel; see `docs/probe-results.md`. Design revised to split fetch from classify, move runtime settings to `config.json`, and add scheduler install/status/remove. Core implementation is complete: CLI, config, SQLite, auth/channels, fetch, keyword/AI classification, local UI, native schedule install/status/print/remove, real WhatsApp test, 87 passing tests, and a Windows PyInstaller one-directory build. Remaining: Linux/installer/CI packaging and final cleanup.
+Status: Phase 0 PASSED on 2026-10-28 against a real Channel; see `docs/probe-results.md`. Design revised to split fetch from classify, move runtime settings to `config.json`, and add scheduler install/status/remove. Core implementation is complete: CLI, config, SQLite, auth/channels, fetch, keyword/AI classification, local UI, native schedule install/status/print/remove, real WhatsApp test, 91 passing tests, and a Windows PyInstaller one-directory build. Remaining: Linux/installer/CI packaging and final cleanup.
 
 This revision supersedes v1.4. The `js sync` command is removed. Collection is `js fetch`; classification is `js classify`. `js fetch` classifies only when `classify.when = on_fetch`. The UI never classifies.
 
@@ -277,6 +277,7 @@ Rules:
 - `filter.version`: integer, starts at 1, increments when the effective filter changes.
 - `filter.fingerprint`: `sha256:` over canonical mode, sorted keywords, and prompt. Manual file edits that change the fingerprint increment the version on load.
 - `ai.base_url` and `ai.model`: strings.
+- `ai.timeout_seconds`: integer, 5-600, default 180.
 - `web.host`: default `127.0.0.1`; `web.port`: default 8765.
 
 `secrets.json`:
@@ -610,7 +611,7 @@ AI mode ignores keywords. It uses `filter.ai_prompt` as the criteria.
 - Never log the API key.
 - No keyword pre-filter and no hybrid mode.
 
-`js config set ai.base_url ...` and `js config set ai.model ...` configure the endpoint. `js config set ai.api_key` reads from stdin or `JOBSCRAPER_AI_API_KEY`; the key is stored in `secrets.json`, not `config.json`.
+`js config set ai.base_url ...` and `js config set ai.model ...` configure the endpoint. `js config set ai.timeout_seconds ...` sets the per-request timeout (5-600 seconds, default 180). `js config set ai.api_key` reads from stdin or `JOBSCRAPER_AI_API_KEY`; the key is stored in `secrets.json`, not `config.json`.
 
 When the user switches to AI mode with `js filter mode ai`, print a notice if `classify.when = on_fetch`:
 

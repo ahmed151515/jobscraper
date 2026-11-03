@@ -354,6 +354,8 @@ def test_config_without_subcommand_explains_settings(app_paths, capsys):
     assert "default keywords" in out
     assert "default http://127.0.0.1:11434/v1" in out
     assert "default 127.0.0.1" in out
+    assert "ai.timeout_seconds = 180" in out
+    assert "Range 5-600" in out
 
 
 def test_config_help_subcommand_explains_settings(app_paths, capsys):
