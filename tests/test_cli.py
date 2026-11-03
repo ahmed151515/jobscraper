@@ -8,6 +8,20 @@ from jobscraper.models import FetchResult
 from jobscraper.paths import default_data_root
 
 
+def test_main_redirects_missing_streams_to_a_log(app_paths, monkeypatch):
+    from jobscraper import cli as cli_module
+
+    monkeypatch.setattr(cli_module.sys, "stdout", None)
+    monkeypatch.setattr(cli_module.sys, "stderr", None)
+
+    code = cli_module.main(["--data-dir", str(app_paths.root), "config"])
+
+    cli_module.sys.stdout.flush()
+    log = app_paths.root / "logs" / "console-output.log"
+    assert code == 0
+    assert "How to edit" in log.read_text(encoding="utf-8")
+
+
 def test_default_data_root_is_project_local(tmp_path, monkeypatch):
     monkeypatch.delenv("JOBSCRAPER_DATA_DIR", raising=False)
     monkeypatch.chdir(tmp_path)

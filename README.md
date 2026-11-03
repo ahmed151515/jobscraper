@@ -129,6 +129,10 @@ configured interval and a mismatch.
 The schedule runs only `js fetch`. If `classify.when = manual`, no AI model is
 started by the schedule.
 
+Scheduled runs start without a console, so their progress is written to
+`.jobscraper/logs/console-output.log` instead of the terminal. Use
+`js schedule status` for the last result and `js status` for the last Fetch.
+
 ## Data
 
 By default everything lives in `.jobscraper/` in the folder where you run `js`:

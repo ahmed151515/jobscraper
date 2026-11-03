@@ -54,8 +54,10 @@ def _terminal_qr(data: bytes, stream: TextIO | None = None) -> None:
 def _silenced_fd_output() -> Iterator[None]:
     """Mute C/Go writes to stdout and stderr for the handshake, then restore."""
     try:
-        sys.stdout.flush()
-        sys.stderr.flush()
+        if sys.stdout is not None:
+            sys.stdout.flush()
+        if sys.stderr is not None:
+            sys.stderr.flush()
         saved_out = os.dup(1)
         saved_err = os.dup(2)
     except (OSError, ValueError):

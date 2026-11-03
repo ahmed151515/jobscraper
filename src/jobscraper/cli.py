@@ -38,7 +38,7 @@ from .config import (
 from .db import Database, DatabaseError
 from .errors import FetchLocked, WhatsAppError
 from .models import ClassifyResult, FetchResult
-from .paths import AppPaths, setup_logging
+from .paths import AppPaths, default_data_root, setup_logging
 from .scheduler import SchedulerError, install, print_plan, remove, status as schedule_status
 from .status import render_status
 
@@ -843,9 +843,42 @@ def _dispatch(args: argparse.Namespace) -> int:
     return args.func(args)
 
 
+def _ensure_console_streams(data_dir: str | None) -> None:
+    """Give pythonw a writable stdout and stderr.
+
+    Task Scheduler runs pythonw.exe without a console, so both streams are
+    None and print() or flush() raises. Redirect them to a log file in the
+    data directory so scheduled runs can still report progress.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    root = (
+        Path(data_dir).expanduser().resolve()
+        if data_dir
+        else default_data_root()
+    )
+    try:
+        log_dir = root / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stream: TextIO = open(
+            log_dir / "console-output.log",
+            "a",
+            encoding="utf-8",
+            errors="replace",
+            buffering=1,
+        )
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    _ensure_console_streams(args.data_dir)
     if not hasattr(args, "func"):
         parser.print_help()
         return EXIT_OK
