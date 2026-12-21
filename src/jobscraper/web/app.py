@@ -42,6 +42,12 @@ nav button.active { color:var(--ink); border-bottom-color:var(--accent); font-we
 article { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
 article .top { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
 article .sources { color:var(--muted); font-size:.85rem; }
+article .listing-meta { margin-top:10px; padding-bottom:10px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:4px; }
+article .listing-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; }
+article .listing-title { font-weight:600; font-size:1.05rem; overflow-wrap:anywhere; }
+article .listing-link { color:var(--accent); font-size:.9rem; font-weight:600; text-decoration:none; white-space:nowrap; }
+article .listing-link:hover { text-decoration:underline; }
+article .listing-fields { color:var(--muted); font-size:.85rem; overflow-wrap:anywhere; display:flex; flex-wrap:wrap; gap:4px 10px; }
 article .content { margin:12px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 article .reason { color:var(--muted); font-size:.9rem; border-top:1px solid var(--line); padding-top:10px; }
 article .actions { margin-top:12px; display:flex; justify-content:flex-end; }
@@ -88,6 +94,75 @@ function el(tag, text, className) {
   return node;
 }
 
+function safeExternalUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function nonEmptyText(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function buildListingMeta(post) {
+  const title = nonEmptyText(post.title);
+  const safeHref = safeExternalUrl(post.url);
+  const fields = [];
+  for (const value of [
+    post.company,
+    post.location,
+    post.work_mode,
+    post.career_level,
+    post.work_type,
+    post.categories,
+    post.salary,
+  ]) {
+    const text = nonEmptyText(value);
+    if (text) fields.push(text);
+  }
+  if (typeof post.published_at === 'number' && Number.isFinite(post.published_at)) {
+    fields.push('Published ' + new Date(post.published_at * 1000).toLocaleDateString());
+  }
+  if (!title && !safeHref && !fields.length) return null;
+
+  const box = el('div', '', 'listing-meta');
+  if (title || safeHref) {
+    const head = el('div', '', 'listing-head');
+    if (title) {
+      const titleEl = el('div', title, 'listing-title');
+      titleEl.dir = 'auto';
+      head.append(titleEl);
+    }
+    if (safeHref) {
+      const link = el('a', 'Open listing', 'listing-link');
+      link.href = safeHref;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      head.append(link);
+    }
+    box.append(head);
+  }
+  if (fields.length) {
+    const fieldRow = el('div', '', 'listing-fields');
+    fieldRow.dir = 'auto';
+    for (const field of fields) {
+      fieldRow.append(el('span', field));
+    }
+    box.append(fieldRow);
+  }
+  return box;
+}
+
 async function api(path, options) {
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
@@ -118,13 +193,19 @@ async function loadPosts() {
       const card = document.createElement('article');
       const top = el('div', '', 'top');
       const meta = el('div', '', 'sources');
-      const names = post.channels.map(c => c.name).join(' · ');
-      meta.textContent = (names || 'Unknown Channel') + ' · first seen ' + new Date(post.first_seen_at * 1000).toLocaleString();
+      const sourceList = Array.isArray(post.sources) && post.sources.length
+        ? post.sources
+        : (Array.isArray(post.channels) ? post.channels : []);
+      const names = sourceList.map(s => s && s.name).filter(Boolean).join(' · ');
+      meta.textContent = (names || 'Unknown Source') + ' · first seen ' + new Date(post.first_seen_at * 1000).toLocaleString();
       top.append(meta);
 
+      const listingMeta = buildListingMeta(post);
       const content = el('div', post.content, 'content');
       content.dir = 'auto';
-      card.append(top, content);
+      card.append(top);
+      if (listingMeta) card.append(listingMeta);
+      card.append(content);
 
       if (post.reason) card.append(el('div', post.reason, 'reason'));
       if (post.error) card.append(el('div', post.error, 'reason error'));
