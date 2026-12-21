@@ -262,7 +262,7 @@ Changing the interval in config does **not** silently rewrite the OS schedule. R
 
 The schedule runs only `js fetch`. If `classify.when = manual`, the schedule will not start an AI model.
 
-Scheduled runs start without a console, so their progress goes to `.jobscraper/logs/console-output.log`. Use `js schedule status` for the last result and `js status` for the last fetch.
+Scheduled runs start without a console (`JobScraper\jsw.exe` for prebuilt Windows builds, `pythonw.exe` for source installs), so their progress goes to `.jobscraper/logs/console-output.log`. Use `js schedule status` for the last result and `js status` for the last fetch. If upgrading from `v0.1.0`, rerun `js schedule install` to switch the task from `js.exe` to `jsw.exe`.
 
 ## Data
 

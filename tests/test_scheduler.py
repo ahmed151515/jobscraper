@@ -196,3 +196,56 @@ def test_windows_remove_reports_not_installed(tmp_path, monkeypatch):
     )
 
     assert scheduler.remove(paths) == "Schedule: not installed."
+
+
+@windows_only
+def test_windows_frozen_fetch_command_prefers_jsw(tmp_path, monkeypatch):
+    bundle = tmp_path / "JobScraper"
+    bundle.mkdir()
+    js_exe = bundle / "js.exe"
+    jsw_exe = bundle / "jsw.exe"
+    js_exe.write_bytes(b"")
+    jsw_exe.write_bytes(b"")
+    paths = AppPaths.create(tmp_path / "data").ensure()
+
+    monkeypatch.setattr(scheduler.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(scheduler.sys, "executable", str(js_exe))
+
+    executable, arguments = scheduler.fetch_command(paths)
+
+    assert executable == str(jsw_exe)
+    assert arguments == ["--data-dir", str(paths.root), "fetch"]
+
+
+@windows_only
+def test_windows_frozen_fetch_command_falls_back_to_js_when_jsw_missing(
+    tmp_path, monkeypatch
+):
+    bundle = tmp_path / "JobScraper"
+    bundle.mkdir()
+    js_exe = bundle / "js.exe"
+    js_exe.write_bytes(b"")
+    paths = AppPaths.create(tmp_path / "data").ensure()
+
+    monkeypatch.setattr(scheduler.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(scheduler.sys, "executable", str(js_exe))
+
+    executable, arguments = scheduler.fetch_command(paths)
+
+    assert executable == str(js_exe)
+    assert arguments == ["--data-dir", str(paths.root), "fetch"]
+
+
+@windows_only
+def test_windows_powershell_uses_create_no_window(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(scheduler.shutil, "which", lambda name: "pwsh.exe")
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_run)
+
+    assert scheduler._powershell("Write-Output 'ok'") == "ok"
+    assert captured["kwargs"]["creationflags"] == subprocess.CREATE_NO_WINDOW

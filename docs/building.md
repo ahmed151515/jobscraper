@@ -51,7 +51,8 @@ Output:
 ```text
 dist/
   JobScraper/
-    js.exe          # Windows
+    js.exe          # Windows interactive CLI
+    jsw.exe         # Windows windowless launcher for Task Scheduler
     js              # Linux
     _internal/
 ```
@@ -130,7 +131,7 @@ Do not move or reuse a published tag. If a release is broken after publication, 
 
 ## Prebuilt archive notes
 
-- The Windows archive contains `JobScraper\js.exe` plus `_internal`.
+- The Windows archive contains `JobScraper\js.exe`, `JobScraper\jsw.exe` (windowless scheduled fetch), and `_internal`.
 - The Linux archive contains `JobScraper/js` plus `_internal`.
 - Linux users need `libmagic1`.
 - The Linux build targets Ubuntu 22.04 / glibc 2.35+.

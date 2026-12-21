@@ -24,7 +24,12 @@ class SchedulerError(RuntimeError):
 def fetch_command(paths: AppPaths) -> tuple[str, list[str]]:
     data_args = ["--data-dir", str(paths.root)]
     if getattr(sys, "frozen", False):
-        return str(Path(sys.executable)), [*data_args, "fetch"]
+        executable = Path(sys.executable)
+        if os.name == "nt":
+            windowless = executable.with_name("jsw.exe")
+            if windowless.exists():
+                executable = windowless
+        return str(executable), [*data_args, "fetch"]
     executable = Path(sys.executable)
     if os.name == "nt":
         pythonw = executable.with_name("pythonw.exe")
@@ -41,6 +46,7 @@ def _powershell(script: str) -> str:
     executable = shutil.which("powershell") or shutil.which("pwsh")
     if not executable:
         raise SchedulerError("PowerShell was not found")
+    kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     result = subprocess.run(
         [
             executable,
@@ -53,6 +59,7 @@ def _powershell(script: str) -> str:
         ],
         capture_output=True,
         text=True,
+        **kwargs,
     )
     if result.returncode != 0:
         raise SchedulerError(

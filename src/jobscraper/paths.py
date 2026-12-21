@@ -51,10 +51,14 @@ def _git_ignores(base: Path, target: Path) -> bool:
         except OSError:
             return False
     try:
+        kwargs = (
+            {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        )
         result = subprocess.run(
             ["git", "-C", str(base), "check-ignore", "-q", "--", str(target)],
             capture_output=True,
             text=True,
+            **kwargs,
         )
     except OSError:
         return False

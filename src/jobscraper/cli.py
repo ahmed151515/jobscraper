@@ -896,15 +896,16 @@ def _dispatch(args: argparse.Namespace) -> int:
     return args.func(args)
 
 
-def _ensure_console_streams(data_dir: str | None) -> None:
-    """Give pythonw a writable stdout and stderr.
+def _ensure_console_streams(data_dir: str | None) -> bool:
+    """Give pythonw and jsw.exe a writable stdout and stderr.
 
-    Task Scheduler runs pythonw.exe without a console, so both streams are
-    None and print() or flush() raises. Redirect them to a log file in the
-    data directory so scheduled runs can still report progress.
+    Task Scheduler runs windowless launchers without a console, so both streams
+    are None and print() or flush() raises. Redirect them to a log file in the
+    data directory so scheduled runs can still report progress. Returns True
+    when at least one stream had to be redirected.
     """
     if sys.stdout is not None and sys.stderr is not None:
-        return
+        return False
     root = (
         Path(data_dir).expanduser().resolve()
         if data_dir
@@ -926,12 +927,13 @@ def _ensure_console_streams(data_dir: str | None) -> None:
         sys.stdout = stream
     if sys.stderr is None:
         sys.stderr = stream
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    _ensure_console_streams(args.data_dir)
+    windowless = _ensure_console_streams(args.data_dir)
     if not hasattr(args, "func"):
         parser.print_help()
         return EXIT_OK
@@ -945,6 +947,13 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception:
+        if not windowless:
+            raise
+        import traceback
+
+        traceback.print_exc(file=sys.stderr)
         return EXIT_ERROR
 
 

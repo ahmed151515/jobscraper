@@ -5,6 +5,7 @@
 # from its package directory, so one-file extraction adds startup and cleanup
 # failure modes for little benefit.
 import os
+import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
@@ -39,8 +40,24 @@ exe = EXE(
     upx=False,
     console=True,
 )
+targets = [exe]
+if sys.platform == "win32":
+    exe_w = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="jsw",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+        disable_windowed_traceback=True,
+    )
+    targets.append(exe_w)
 coll = COLLECT(
-    exe,
+    *targets,
     a.binaries,
     a.datas,
     strip=False,

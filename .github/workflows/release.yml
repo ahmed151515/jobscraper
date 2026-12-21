@@ -76,6 +76,17 @@ jobs:
           $temp = Join-Path $env:RUNNER_TEMP "jobscraper-smoke"
           & .\dist\JobScraper\js.exe --data-dir $temp init | Out-Null
           & .\dist\JobScraper\js.exe --data-dir $temp status | Out-Null
+          if (-not (Test-Path .\dist\JobScraper\jsw.exe)) {
+            throw "Missing windowless launcher: .\dist\JobScraper\jsw.exe"
+          }
+          $tempW = Join-Path $env:RUNNER_TEMP "jobscraper-smoke-windowless"
+          $proc = Start-Process -FilePath .\dist\JobScraper\jsw.exe -ArgumentList @("--data-dir", "`"$tempW`"", "init") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "jsw.exe init failed with exit code $($proc.ExitCode)"
+          }
+          if (-not (Test-Path (Join-Path $tempW "logs\console-output.log"))) {
+            throw "jsw.exe did not create logs\console-output.log"
+          }
 
       - name: Smoke test Linux
         if: runner.os == 'Linux'

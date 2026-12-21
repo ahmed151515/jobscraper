@@ -23,6 +23,27 @@ def test_main_redirects_missing_streams_to_a_log(app_paths, monkeypatch):
     assert "How to edit" in log.read_text(encoding="utf-8")
 
 
+def test_main_logs_unexpected_exception_when_streams_missing(
+    app_paths, monkeypatch
+):
+    from jobscraper import cli as cli_module
+
+    monkeypatch.setattr(cli_module.sys, "stdout", None)
+    monkeypatch.setattr(cli_module.sys, "stderr", None)
+
+    def boom(_args):
+        raise RuntimeError("unexpected boom")
+
+    monkeypatch.setattr(cli_module, "_dispatch", boom)
+
+    code = cli_module.main(["--data-dir", str(app_paths.root), "status"])
+
+    cli_module.sys.stderr.flush()
+    log = app_paths.root / "logs" / "console-output.log"
+    assert code == 1
+    assert "RuntimeError: unexpected boom" in log.read_text(encoding="utf-8")
+
+
 def test_default_data_root_is_project_local(tmp_path, monkeypatch):
     monkeypatch.delenv("JOBSCRAPER_DATA_DIR", raising=False)
     monkeypatch.chdir(tmp_path)

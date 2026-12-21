@@ -196,3 +196,23 @@ def test_legacy_import_runs_when_data_directory_is_ignored(
     created = paths_module.AppPaths.create()
 
     assert (created.root / "whatsapp-session.db").read_bytes() == b"session"
+
+
+@pytest.mark.skipif(
+    paths_module.os.name != "nt", reason="Windows subprocess flags only"
+)
+def test_git_ignores_uses_create_no_window_on_windows(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    (project / ".git").mkdir()
+    target = project / ".jobscraper"
+    target.mkdir()
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(paths_module.subprocess, "run", fake_run)
+
+    assert paths_module._git_ignores(project, target) is True
+    assert captured["kwargs"]["creationflags"] == subprocess.CREATE_NO_WINDOW
