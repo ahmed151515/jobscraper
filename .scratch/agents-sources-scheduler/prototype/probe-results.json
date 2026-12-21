@@ -1,0 +1,262 @@
+[
+  {
+    "label": "pythonw_neonize",
+    "cmd": [
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.scratch\\agents-sources-scheduler\\prototype\\probe_windowless.py",
+      "--child",
+      "C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-proto-run-c6njfj37\\r_pythonw.json",
+      "--neonize"
+    ],
+    "returncode": 0,
+    "parent_captured_stdout": "PROTOTYPE_MARKER_STDOUT\n",
+    "parent_captured_stderr": "PROTOTYPE_MARKER_STDERR\n",
+    "visible_windows_for_pid": [],
+    "child_report": {
+      "streams_before": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 180
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 188
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 172
+        }
+      },
+      "streams_after_ensure": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 180
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 188
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "ok(mode=0o10000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 172
+        }
+      },
+      "log_exists": false,
+      "log_contents": "",
+      "neonize_ok": true,
+      "neonize_version": "0.5.2",
+      "console_hwnd_after_neonize": 0
+    }
+  },
+  {
+    "label": "pythonw_detached_neonize",
+    "returncode": 0,
+    "child_report": {
+      "streams_before": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 168
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 172
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 184
+        }
+      },
+      "streams_after_ensure": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 168
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 172
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 184
+        }
+      },
+      "log_exists": false,
+      "log_contents": "",
+      "neonize_ok": true,
+      "neonize_version": "0.5.2",
+      "console_hwnd_after_neonize": 0
+    }
+  },
+  {
+    "label": "conhost_headless_js_exe_config",
+    "cmd": [
+      "conhost.exe",
+      "--headless",
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\dist\\JobScraper\\js.exe",
+      "--data-dir",
+      "C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-proto-run-c6njfj37\\conhost-data",
+      "config"
+    ],
+    "returncode": 0,
+    "parent_captured_stdout": "\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[HConfig:  C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-proto-run-c6njfj37\\conhost-data\\config.json\nSecrets: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-proto-run-c6njfj37\\conhost-data\\secrets.json\u001b[4;1HHow to edit\n  js config set KEY VALUE      set one setting (validated before saving)\n  js config edit               open config.json in your editor\n  js config show               print effective settings as JSON\n  js config validate           check config.json\n  js config path     ",
+    "parent_captured_stderr": "",
+    "visible_windows_for_pid": [],
+    "console_output_log_exists": false,
+    "console_output_log_len": 0
+  },
+  {
+    "label": "conhost_headless_python_child",
+    "cmd": [
+      "conhost.exe",
+      "--headless",
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\python.exe",
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.scratch\\agents-sources-scheduler\\prototype\\probe_windowless.py",
+      "--child",
+      "C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-proto-run-c6njfj37\\r_conhost_child.json",
+      "--neonize"
+    ],
+    "returncode": 0,
+    "parent_captured_stdout": "\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[HPROTOTYPE_MARKER_STDOUT\n\u001b]0;C:\\WINDOWS\\SYSTEM32\\conhost.exe\u0007\u001b[?25hPROTOTYPE_MARKER_STDERR\n\u001b[?9001l\u001b[?1004l",
+    "parent_captured_stderr": "",
+    "visible_windows_for_pid": [],
+    "child_report": {
+      "streams_before": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\python.exe",
+        "frozen": false,
+        "console_hwnd": 3738000,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 184
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 188
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 192
+        }
+      },
+      "streams_after_ensure": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\python.exe",
+        "frozen": false,
+        "console_hwnd": 3738000,
+        "stdin": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 184
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 188
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": true,
+          "fd_fstat": "ok(mode=0o20000)",
+          "fd_dup": "ok",
+          "win32_std_handle": 192
+        }
+      },
+      "log_exists": false,
+      "log_contents": "",
+      "neonize_ok": true,
+      "neonize_version": "0.5.2",
+      "console_hwnd_after_neonize": 3738000
+    }
+  },
+  {
+    "label": "conhost_headless_exit_code_7",
+    "cmd": [
+      "conhost.exe",
+      "--headless",
+      "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\python.exe",
+      "-c",
+      "import sys; sys.exit(7)"
+    ],
+    "returncode": 0,
+    "parent_captured_stdout": "\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[?9001l\u001b[?1004l\u001b[2J\u001b[m\u001b[H\u001b]0;C:\\WINDOWS\\SYSTEM32\\conhost.exe\u0007\u001b[?25h",
+    "parent_captured_stderr": "",
+    "visible_windows_for_pid": []
+  }
+]

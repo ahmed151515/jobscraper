@@ -1,0 +1,194 @@
+{
+  "artifacts": {
+    "js.exe": {
+      "size_bytes": 16254508,
+      "subsystem": 3
+    },
+    "jsw.exe": {
+      "size_bytes": 16250988,
+      "subsystem": 2
+    }
+  },
+  "internal_size_bytes": 64288223,
+  "jsw_init_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [],
+    "log_exists": true,
+    "log_tail": "Initialized Job Scraper in C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\config.json\nDatabase: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\data.db\nNext: `js auth`, then `js channels`.\n"
+  },
+  "jsw_status_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [
+      [
+        26896,
+        "ConsoleWindowClass",
+        "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.EXE"
+      ]
+    ],
+    "log_tail": "Initialized Job Scraper in C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\config.json\nDatabase: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\data.db\nNext: `js auth`, then `js channels`.\nData directory: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\config.json\nFilter: keywords (version 1)\nKeywords: (not configured)\nAI: http://127.0.0.1:11434/v1 / (not configured)\nClassify when: on_fetch\nSchedule interval: 15 minutes\n\nSchedule: not installed. Config interval: 15 minutes.\nRun `js schedule install` to create it.\n\nPending: 0\nUnreviewed: 0\nRejected: 0\nFailed: 0\nReviewed: 0\n\nLast fetch: never\nLast classify: never\n\nChannels: none. Run `js channels`.\n"
+  },
+  "jsw_fetch_no_session_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [],
+    "log_tail": "Initialized Job Scraper in C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\config.json\nDatabase: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\data.db\nNext: `js auth`, then `js channels`.\nData directory: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\jsw-data\\config.json\nFilter: keywords (version 1)\nKeywords: (not configured)\nAI: http://127.0.0.1:11434/v1 / (not configured)\nClassify when: on_fetch\nSchedule interval: 15 minutes\n\nSchedule: not installed. Config interval: 15 minutes.\nRun `js schedule install` to create it.\n\nPending: 0\nUnreviewed: 0\nRejected: 0\nFailed: 0\nReviewed: 0\n\nLast fetch: never\nLast classify: never\n\nChannels: none. Run `js channels`.\nFetch: 0/0 Channels ok, 0 failed, 0 new Posts.\nNo enabled Channels. Run `js channels` first.\n"
+  },
+  "pythonw_init_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [],
+    "log_exists": true,
+    "log_tail": "Initialized Job Scraper in C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\\config.json\nDatabase: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\\data.db\nNext: `js auth`, then `js channels`.\n"
+  },
+  "pythonw_fetch_no_session_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [],
+    "log_tail": "Initialized Job Scraper in C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\nConfig: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\\config.json\nDatabase: C:\\Users\\ahmed\\AppData\\Local\\Temp\\js-nohandle-r6eoiols\\pyw-data\\data.db\nNext: `js auth`, then `js channels`.\nFetch: 0/0 Channels ok, 0 failed, 0 new Posts.\nNo enabled Channels. Run `js channels` first.\n"
+  },
+  "pythonw_neonize_no_handles": {
+    "exit_code": 0,
+    "new_visible_windows": [],
+    "child_report": {
+      "streams_before": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stdout": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stderr": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        }
+      },
+      "streams_after_ensure": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        }
+      },
+      "log_exists": true,
+      "log_contents": "PROTOTYPE_MARKER_STDOUT\nPROTOTYPE_MARKER_STDERR\n",
+      "neonize_ok": true,
+      "neonize_version": "0.5.2",
+      "console_hwnd_after_neonize": 0,
+      "error": "PermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'C:\\\\Users\\\\ahmed\\\\AppData\\\\Local\\\\Temp\\\\js-proto-pltn92cu\\\\logs\\\\console-output.log'"
+    }
+  },
+  "pythonw_git_no_create_no_window": {
+    "exit_code": 0,
+    "new_visible_windows": [
+      [
+        9672,
+        "ConsoleWindowClass",
+        "C:\\Program Files\\Git\\cmd\\git.exe"
+      ]
+    ],
+    "child_report": {
+      "streams_before": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stdout": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stderr": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        }
+      },
+      "streams_after_ensure": {
+        "executable": "C:\\Users\\ahmed\\Desktop\\Projects\\jobscraper\\.venv\\Scripts\\pythonw.exe",
+        "frozen": false,
+        "console_hwnd": 0,
+        "stdin": {
+          "is_none": true,
+          "type": "NoneType",
+          "isatty": null,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stdout": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        },
+        "stderr": {
+          "is_none": false,
+          "type": "TextIOWrapper",
+          "isatty": false,
+          "fd_fstat": "OSError(9: The handle is invalid)",
+          "fd_dup": "ok",
+          "win32_std_handle": 0
+        }
+      },
+      "log_exists": true,
+      "log_contents": "PROTOTYPE_MARKER_STDOUT\nPROTOTYPE_MARKER_STDERR\n",
+      "git_rc": 0,
+      "error": "PermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'C:\\\\Users\\\\ahmed\\\\AppData\\\\Local\\\\Temp\\\\js-proto-nodj0ztw\\\\logs\\\\console-output.log'"
+    }
+  },
+  "js_exe_version": {
+    "rc": 0,
+    "stdout": "js 0.1.0"
+  }
+}

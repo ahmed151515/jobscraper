@@ -32,8 +32,12 @@ _Avoid_: query, criteria, rule, prompt
 A Filter mode with one include list. A Post is Matched when any keyword appears as a whole word or phrase. An empty list means the Filter is not configured.
 _Avoid_: include/exclude, all-match, regex
 
+**AI backend**:
+The configured engine AI mode uses: either the OpenAI-compatible API (`api`) or a built-in local agent CLI preset (`claude`, `codex`, `opencode`, `agy`).
+_Avoid_: provider, runner
+
 **AI mode**:
-A Filter mode that uses a separate AI prompt and an OpenAI-compatible endpoint. Keywords are retained but ignored while this mode is active.
+A Filter mode that uses a separate AI prompt and the configured AI backend. Keywords are retained but ignored while this mode is active.
 _Avoid_: hybrid, keyword+AI
 
 **Filter version**:
@@ -89,7 +93,7 @@ A Matched Post that the user has not acknowledged.
 _Avoid_: pending, new
 
 **Review**:
-The act of marking a Matched Post as Reviewed, or undoing that mark.
+The human act of marking a Matched Post as Reviewed, or undoing that mark. Never performed by Classification or an AI agent.
 _Avoid_: triage, approve
 
 **Channel cursor**:
@@ -109,7 +113,7 @@ The component that applies the Filter to Pending and Failed Posts. It is either 
 _Avoid_: AI, model, filter
 
 **Model**:
-The external AI model that AI mode calls through an OpenAI-compatible endpoint.
+The AI model selected for the AI backend, or the CLI preset's default when unset.
 _Avoid_: provider, agent
 
 **Config**:
@@ -117,7 +121,7 @@ The file `config.json`, the single source of truth for non-secret runtime settin
 _Avoid_: settings table, database settings
 
 **Secrets**:
-The optional file `secrets.json`, holding the AI API key. Environment variables override it. It is never shown in `js config show` or `js status`.
+The OS credential store entry holding the optional AI API key, scoped to the project's data directory. `JOBSCRAPER_AI_API_KEY` overrides it. It is never stored in `config.json` or shown in `js config show` or `js status`.
 _Avoid_: config, credentials
 
 **Schedule**:

@@ -1,6 +1,6 @@
 # Use an OpenAI-compatible HTTP classifier
 
-**Status:** Accepted (updated 2026-11-01)
+**Status:** Partially superseded by [ADR 0009](0009-hybrid-cli-agent-and-mcp-classification.md) (2026-12-21; HTTP remains the zero-tool baseline, while local CLI agent presets and narrow `js mcp` are now permitted under the single-writer boundary). Previously: Accepted (updated 2026-11-01).
 
 Keyword mode is built into the application. AI mode uses one OpenAI-compatible HTTP endpoint (`POST {base_url}/chat/completions`). It does not use `opencode`, a shell agent, or any tool-using agent. Classification runs in `js classify`, or automatically after `js fetch` when `classify.when = on_fetch`.
 

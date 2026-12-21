@@ -1,6 +1,6 @@
 # 0007 - Use `config.json` as the single source of runtime settings
 
-- Status: Accepted (updated 2026-11-02)
+- Status: Accepted (amended 2026-12-21: optional AI API key moved from plain-text `secrets.json` to the OS credential store via `keyring`; `JOBSCRAPER_AI_API_KEY` still overrides it, and no silent plain-text fallback is permitted)
 - Date: 2026-11-01
 - Supersedes: the `settings` table in the v1.4 schema
 
@@ -18,7 +18,7 @@ Store non-secret runtime settings in one `config.json` file under the project-lo
 
 - `config.json` is validated on load and written atomically.
 - Invalid edits keep the previous file.
-- `secrets.json` holds the optional AI API key and is separate from `config.json`.
+- `secrets.json` holds the optional AI API key and is separate from `config.json`. *(Amended 2026-12-21: `ai_api_key` moves to the OS credential store via `keyring`, scoped by a hash of the resolved `.jobscraper/` path, because Windows skips `chmod 0o600` leaving plain-text keys on disk; `JOBSCRAPER_AI_API_KEY` remains the env override, and headless setups without a keyring must use the env var rather than falling back to plain text. Existing `secrets.json` files trigger a migration/removal warning.)*
 - `filter.version` increments when the effective filter changes.
 - `filter.fingerprint` detects manual edits and increments `filter.version` on load.
 - There is no `settings` table in SQLite.
