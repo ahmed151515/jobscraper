@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Multi-backend AI config schema, `api` rename, and `classify.when` guard)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] A backend factory selects either the existing OpenAI-compatible `api` client or a CLI preset adapter behind the same `classify_batch(posts)` interface, preserving `run_classify`'s `ai_client_factory` test seam.
 - [ ] The shared subprocess runner executes with `shell=False`, `CREATE_NO_WINDOW` on Windows, an empty temporary working directory, UTF-8 `stdin` written and explicitly closed (or `DEVNULL` when unused), separate `stdout` and `stderr` pipes (never merged), and strict timeout enforcement with process-tree termination on timeout.

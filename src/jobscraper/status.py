@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .config import Config, effective_keywords
+from .ai import resolve_backend_binary
+from .config import AI_BACKENDS, Config, effective_keywords, legacy_secrets_warning
 from .db import Database
 from .paths import AppPaths
 
@@ -40,10 +41,20 @@ def render_status(
             "AI prompt: " + (prompt if prompt else "(not configured)")
         )
 
-    lines.append(
-        f"AI: {config.ai_base_url or '(not configured)'} / "
-        f"{config.ai_model or '(not configured)'}"
-    )
+    isolation = AI_BACKENDS.get(config.ai_backend, "unknown")
+    lines.append(f"AI backend: {config.ai_backend} ({isolation})")
+    if config.ai_backend == "api":
+        lines.append(
+            f"AI: {config.ai_base_url or '(not configured)'} / "
+            f"{config.ai_model or '(not configured)'}"
+        )
+    else:
+        lines.append(f"AI model: {config.ai_model or '(default)'}")
+        binary = resolve_backend_binary(config.ai_backend, config.ai_binary_path)
+        if binary is not None:
+            lines.append(f"AI binary: found ({binary})")
+        else:
+            lines.append("AI binary: missing")
     lines.extend(
         [
             f"Classify when: {config.classify_when}",
@@ -68,6 +79,10 @@ def render_status(
             f"Warning: {counts.pending} Posts are waiting for classification. "
             "Run `js classify`."
         )
+
+    legacy_warning = legacy_secrets_warning(paths)
+    if legacy_warning:
+        lines.append(legacy_warning)
 
     failed = db.failed_errors()
     if failed:

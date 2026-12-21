@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Shared CLI runner, fatal-error abort, and pre-run rolling backup)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `get_pending_posts(limit=10, include_failed=false, exclude_hashes=[])` clamps `limit` to `1..50`, returns `{filter_version, criteria, remaining_pending, remaining_failed, posts}` (exposing `filter.ai_prompt` only — never `config.json` secrets, `whatsapp-session.db`, or other settings), truncates Post content to 1,500 chars, and prevents infinite loops on `Failed` Posts by defaulting `include_failed=false` and filtering `exclude_hashes`.
 - [ ] `apply_classifications(filter_version, model, results[])` runs inside a `BEGIN IMMEDIATE` transaction under `classify.lock`, verifies `filter_version == config.filter_version` (rejecting stale submissions), accepts only boolean `match` (`true` -> `matched`, `false` -> `rejected`; never accepts `"failed"`) and non-empty string `reason` (capped at 500 chars), skips Posts not currently in `pending`/`failed`, never touches `posts.reviewed_at`, records `mode='ai'`, `model`, `filter_version`, `attempts + 1`, `classified_at`, updates/records `classify_runs`, and returns `{applied, skipped, remaining_pending, remaining_failed}`.

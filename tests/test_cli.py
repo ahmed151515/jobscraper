@@ -4,7 +4,7 @@ import argparse
 import io
 
 from jobscraper.cli import build_parser, main
-from jobscraper.config import load_secrets, save_config
+from jobscraper.config import get_api_key, save_config
 from jobscraper.models import FetchResult
 from jobscraper.paths import default_data_root
 
@@ -230,16 +230,100 @@ def test_fetch_reports_keywords_on_fetch(app_paths, config, monkeypatch, capsys)
     assert "Classified 1" in out
 
 
-def test_config_set_api_key_uses_environment(app_paths, config, monkeypatch):
+class _FakeKeyring:
+    def __init__(self) -> None:
+        self.store: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service_name: str, username: str) -> str | None:
+        return self.store.get((service_name, username))
+
+    def set_password(self, service_name: str, username: str, password: str) -> None:
+        self.store[(service_name, username)] = password
+
+    def delete_password(self, service_name: str, username: str) -> None:
+        self.store.pop((service_name, username), None)
+
+
+def test_config_set_api_key_uses_environment(app_paths, config, monkeypatch, capsys):
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
     monkeypatch.setenv("JOBSCRAPER_AI_API_KEY", "env-key")
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
 
     code = main(
         ["--data-dir", str(app_paths.root), "config", "set", "ai.api_key", "-"]
     )
+    out = capsys.readouterr().out
 
     assert code == 0
-    assert load_secrets(app_paths)["ai_api_key"] == "env-key"
+    assert "env-key" not in out
+    assert not app_paths.secrets.exists()
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    assert get_api_key(app_paths, backend=fake) == "env-key"
+
+
+def test_config_set_api_key_from_stdin_saves_to_keyring_without_echo(
+    app_paths, config, monkeypatch, capsys
+):
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("stdin-secret\n"))
+
+    code = main(
+        ["--data-dir", str(app_paths.root), "config", "set", "ai.api_key", "-"]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "stdin-secret" not in out
+    assert "OS keyring" in out
+    assert not app_paths.secrets.exists()
+    assert get_api_key(app_paths, backend=fake) == "stdin-secret"
+
+
+def test_config_set_api_key_tty_uses_getpass(app_paths, config, monkeypatch, capsys):
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr("sys.stdin", Tty())
+    monkeypatch.setattr("jobscraper.cli.getpass.getpass", lambda _prompt: "tty-secret")
+
+    code = main(
+        ["--data-dir", str(app_paths.root), "config", "set", "ai.api_key", "-"]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "tty-secret" not in out
+    assert get_api_key(app_paths, backend=fake) == "tty-secret"
+
+
+def test_config_set_api_key_fails_closed_when_keyring_unavailable(
+    app_paths, config, monkeypatch, capsys
+):
+    from jobscraper.config import ConfigError
+
+    def boom():
+        raise ConfigError("OS keyring backend is unavailable. Set JOBSCRAPER_AI_API_KEY.")
+
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", boom)
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("secret\n"))
+
+    code = main(
+        ["--data-dir", str(app_paths.root), "config", "set", "ai.api_key", "-"]
+    )
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "JOBSCRAPER_AI_API_KEY" in captured.err
+    assert not app_paths.secrets.exists()
 
 
 def test_channels_text_fallback_lists_before_prompt(
@@ -415,20 +499,176 @@ def test_config_show_prints_effective_json(app_paths, capsys):
     assert code == 0
     assert '"interval_minutes": 15' in out
     assert '"classify"' in out
+    assert '"backend": "api"' in out
+    assert '"binary_path": ""' in out
+    assert '"batch_size": 10' in out
+
+
+def test_config_show_never_leaks_secrets(app_paths, monkeypatch, capsys):
+    from jobscraper.config import save_api_key
+
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    monkeypatch.setenv("JOBSCRAPER_AI_API_KEY", "env-super-secret")
+    save_api_key(app_paths, "disk-super-secret")
+
+    code = main(["--data-dir", str(app_paths.root), "config", "show"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "env-super-secret" not in out
+    assert "disk-super-secret" not in out
+
+
+def test_config_set_cli_backend_switches_classify_when_and_warns(
+    app_paths, config, capsys
+):
+    from jobscraper.config import load_config
+
+    assert config.classify_when == "on_fetch"
+
+    code = main(
+        ["--data-dir", str(app_paths.root), "config", "set", "ai.backend", "opencode"]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "manual" in out
+    assert "js config set classify.when on_fetch" in out
+    loaded = load_config(app_paths)
+    assert loaded.ai_backend == "opencode"
+    assert loaded.classify_when == "manual"
+
+
+def test_filter_show_ai_api_includes_endpoint_and_isolation(
+    app_paths, config, capsys
+):
+    from jobscraper.config import set_filter_mode, set_filter_prompt
+
+    config.ai_backend = "api"
+    config.ai_base_url = "http://127.0.0.1:11434/v1"
+    config.ai_model = "qwen2.5:7b"
+    set_filter_prompt(config, "Backend jobs")
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+
+    code = main(["--data-dir", str(app_paths.root), "filter", "show"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "AI backend: api (zero-tool)" in out
+    assert "AI endpoint: http://127.0.0.1:11434/v1" in out
+    assert "AI model: qwen2.5:7b" in out
+
+
+def test_filter_show_ai_cli_omits_endpoint_and_defaults_model(
+    app_paths, config, capsys
+):
+    from jobscraper.config import set_filter_mode, set_filter_prompt
+
+    config.ai_backend = "opencode"
+    config.ai_base_url = "http://ignored.invalid/v1"
+    config.ai_model = ""
+    set_filter_prompt(config, "Backend jobs")
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+
+    code = main(["--data-dir", str(app_paths.root), "filter", "show"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "AI backend: opencode (best-effort, no Windows OS sandbox)" in out
+    assert "AI endpoint:" not in out
+    assert "ignored.invalid" not in out
+    assert "AI model: (default)" in out
+
+
+def test_status_shows_ai_backend_and_isolation_without_secrets(
+    app_paths, config, monkeypatch, capsys
+):
+    from jobscraper.config import save_api_key
+
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    monkeypatch.setenv("JOBSCRAPER_AI_API_KEY", "env-super-secret")
+    save_api_key(app_paths, "disk-super-secret")
+    config.ai_backend = "opencode"
+    config.ai_model = ""
+    save_config(app_paths, config)
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, config: "Schedule: not installed",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "status"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "AI backend: opencode (best-effort, no Windows OS sandbox)" in out
+    assert "AI model: (default)" in out
+    assert "env-super-secret" not in out
+    assert "disk-super-secret" not in out
+
+
+def test_config_help_lists_new_ai_fields(app_paths, capsys):
+    code = main(["--data-dir", str(app_paths.root), "config"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "ai.backend = api" in out
+    assert "ai.binary_path" in out
+    assert "ai.batch_size = 10" in out
+    assert "Range 1-50" in out
 
 
 def test_config_reference_does_not_print_secret(app_paths, monkeypatch, capsys):
     from jobscraper.config import save_api_key
 
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
     monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
-    save_api_key(app_paths, "super-secret")
+    save_api_key(app_paths, "super-secret", backend=fake)
 
     code = main(["--data-dir", str(app_paths.root), "config"])
     out = capsys.readouterr().out
 
     assert code == 0
     assert "super-secret" not in out
-    assert "(set in secrets.json)" in out
+    assert "(set in OS keyring)" in out
+
+
+def test_config_help_and_show_and_status_warn_on_legacy_secrets(
+    app_paths, config, monkeypatch, capsys
+):
+    import json
+
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, config: "Schedule: not installed",
+    )
+    app_paths.secrets.write_text(
+        json.dumps({"ai_api_key": "legacy-secret"}), encoding="utf-8"
+    )
+
+    assert main(["--data-dir", str(app_paths.root), "config", "help"]) == 0
+    help_out = capsys.readouterr().out
+    assert "legacy-secret" not in help_out
+    assert "js config set ai.api_key -" in help_out
+
+    assert main(["--data-dir", str(app_paths.root), "config", "show"]) == 0
+    show_cap = capsys.readouterr()
+    assert json.loads(show_cap.out)["schema_version"] == 1
+    assert "legacy-secret" not in show_cap.out + show_cap.err
+    assert "js config set ai.api_key -" in show_cap.err
+
+    assert main(["--data-dir", str(app_paths.root), "status"]) == 0
+    status_out = capsys.readouterr().out
+    assert "legacy-secret" not in status_out
+    assert "js config set ai.api_key -" in status_out
+    assert app_paths.secrets.exists()
 
 
 def test_filter_without_subcommand_shows_filter(app_paths, config, capsys):

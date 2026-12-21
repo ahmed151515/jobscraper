@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Shared CLI runner, fatal-error abort, and pre-run rolling backup)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Binary discovery checks `ai.binary_path` -> `PATH` (resolving native binary if wrapped) -> `%LOCALAPPDATA%\OpenCode\opencode-cli.exe` (v1 desktop) -> highest-semver `%APPDATA%\ai.opencode.desktop\cli\<version>\opencode-cli.exe` (reported v2 desktop sidecar).
 - [ ] Major version is probed once via `<binary> --version` (`major < 2` -> v1; `major >= 2` -> v2), cached per binary path/mtime or invocation.

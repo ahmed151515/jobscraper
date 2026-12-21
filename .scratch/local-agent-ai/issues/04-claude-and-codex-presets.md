@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Shared CLI runner, fatal-error abort, and pre-run rolling backup)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Binary discovery checks `ai.binary_path` (must exist and be usable) -> `PATH` -> known install paths: `%USERPROFILE%\.local\bin\claude.exe` for `claude`, and the vendored native `codex.exe` directly under npm's `@openai/codex` package (prepending its sibling `path/` dir when present) for `codex`, skipping `.cmd`/`.ps1` and `node.exe`.
 - [ ] `claude` preset runs `claude -p --output-format json --json-schema <schema> --tools "" --strict-mcp-config --permission-mode dontAsk --no-session-persistence --bare` (optional `--model <id>`), sends the prompt on closed `stdin`, verifies exit code and `is_error`, extracts `structured_output` (falling back to validated `result` text), and reports isolation tier `zero-tool`.

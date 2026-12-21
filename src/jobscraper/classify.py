@@ -7,7 +7,8 @@ from typing import Callable
 
 from filelock import FileLock, Timeout as FileLockTimeout
 
-from .ai import AIConfig, AIError, OpenAICompatibleClient
+from .ai import AIConfig, AIError, AIFatalError, ClassifierClient, create_ai_client
+from .backup import create_pre_classify_backup
 from .config import Config, ConfigError, effective_keywords, get_api_key, validate_config
 from .db import Database
 from .filtering import match_keywords
@@ -15,7 +16,6 @@ from .models import ClassifyResult
 from .paths import AppPaths
 
 log = logging.getLogger(__name__)
-_AI_BATCH_SIZE = 10
 _PROGRESS_EVERY = 10
 
 ProgressCallback = Callable[[int, int, str, "ClassifyResult"], None]
@@ -26,7 +26,7 @@ def run_classify(
     config: Config,
     db: Database,
     *,
-    ai_client_factory: Callable[[AIConfig], OpenAICompatibleClient] = OpenAICompatibleClient,
+    ai_client_factory: Callable[[AIConfig], ClassifierClient] = create_ai_client,
     progress: ProgressCallback | None = None,
 ) -> ClassifyResult:
     """Classify Pending and Failed Posts under the current Filter."""
@@ -50,12 +50,27 @@ def run_classify(
         if progress is not None:
             progress(0, len(posts), "", result)
 
+        backup_done = False
+
+        def ensure_backup() -> None:
+            nonlocal backup_done
+            if not backup_done:
+                create_pre_classify_backup(paths, db)
+                backup_done = True
+
         try:
             if config.filter_mode == "keywords":
-                _classify_keywords(config, db, posts, result, progress)
+                _classify_keywords(config, db, posts, result, progress, ensure_backup)
             else:
                 _classify_ai(
-                    paths, config, db, posts, result, ai_client_factory, progress
+                    paths,
+                    config,
+                    db,
+                    posts,
+                    result,
+                    ai_client_factory,
+                    progress,
+                    ensure_backup,
                 )
             db.finish_classify_run(
                 run_id,
@@ -92,12 +107,14 @@ def _classify_keywords(
     posts: list[dict],
     result: ClassifyResult,
     progress: ProgressCallback | None,
+    ensure_backup: Callable[[], None],
 ) -> None:
     keywords = effective_keywords(config)
     total = len(posts)
     for index, post in enumerate(posts, start=1):
         matched, reason = match_keywords(str(post["content"]), keywords)
         status = "matched" if matched else "rejected"
+        ensure_backup()
         db.update_classification(
             str(post["hash"]),
             status=status,
@@ -123,28 +140,36 @@ def _classify_ai(
     db: Database,
     posts: list[dict],
     result: ClassifyResult,
-    ai_client_factory: Callable[[AIConfig], OpenAICompatibleClient],
+    ai_client_factory: Callable[[AIConfig], ClassifierClient],
     progress: ProgressCallback | None,
+    ensure_backup: Callable[[], None],
 ) -> None:
     ai_config = AIConfig(
         base_url=config.ai_base_url,
         model=config.ai_model,
         criteria=config.filter_ai_prompt,
-        api_key=get_api_key(paths),
+        api_key=get_api_key(paths) if config.ai_backend == "api" else "",
         timeout=float(config.ai_timeout_seconds),
+        backend=config.ai_backend,
+        binary_path=config.ai_binary_path,
     )
     client = ai_client_factory(ai_config)
     total = len(posts)
-    batches = (total + _AI_BATCH_SIZE - 1) // _AI_BATCH_SIZE
+    batch_size = config.ai_batch_size
+    batches = (total + batch_size - 1) // batch_size
 
-    for number, start in enumerate(range(0, total, _AI_BATCH_SIZE), start=1):
-        batch = posts[start : start + _AI_BATCH_SIZE]
+    for number, start in enumerate(range(0, total, batch_size), start=1):
+        batch = posts[start : start + batch_size]
         if progress is not None:
             progress(start, total, f"AI request {number}/{batches}", result)
         try:
             answers = client.classify_batch(batch)
+        except AIFatalError as exc:
+            log.warning("Fatal AI error, aborting classify run: %s", exc)
+            raise
         except AIError as exc:
             log.warning("AI batch failed: %s", exc)
+            ensure_backup()
             for post in batch:
                 db.update_classification(
                     str(post["hash"]),
@@ -158,6 +183,7 @@ def _classify_ai(
                 )
                 result.failed += 1
         else:
+            ensure_backup()
             for post, answer in zip(batch, answers):
                 status = "matched" if answer.match else "rejected"
                 db.update_classification(

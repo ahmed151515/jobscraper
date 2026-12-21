@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Legacy `config.json` files omitting `ai.backend`, `ai.binary_path`, or `ai.batch_size` load cleanly with defaults `backend="api"`, `binary_path=""`, and `batch_size=10`.
 - [ ] Validation rejects unsupported `ai.backend` values (including dropped `gemini`), enforces `ai.batch_size` in `1..50` and `ai.timeout_seconds` in `5..600`, and requires `ai.base_url` and `ai.model` only when `ai.backend == "api"` (CLI presets allow empty `ai.model` and ignore `ai.base_url`).

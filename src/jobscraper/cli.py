@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -19,13 +20,16 @@ for _stream in (sys.stdout, sys.stderr):
 from filelock import FileLock, Timeout as FileLockTimeout
 
 from . import __version__
+from .ai import AIFatalError
 from .config import (
+    AI_BACKENDS,
     Config,
     ConfigError,
+    api_key_source,
     edit_config_file,
     edit_text_in_editor,
     effective_keywords,
-    get_api_key,
+    legacy_secrets_warning,
     load_config,
     save_api_key,
     save_config,
@@ -335,6 +339,14 @@ def cmd_channels(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_ai(args: argparse.Namespace) -> int:
+    from .ai_picker import run_ai_picker
+
+    paths, config = _paths_and_config(args, create=True)
+    run_ai_picker(paths, config)
+    return EXIT_OK
+
+
 def cmd_filter(args: argparse.Namespace) -> int:
     paths, config = _paths_and_config(args)
     command = args.filter_command or "show"
@@ -357,6 +369,14 @@ def cmd_filter(args: argparse.Namespace) -> int:
         save_config(paths, config)
         print(f"Saved {len(effective_keywords(config))} keyword(s).")
     elif command == "mode":
+        from .ai import resolve_backend_binary
+
+        if args.mode == "ai" and config.ai_backend != "api":
+            if resolve_backend_binary(config.ai_backend, config.ai_binary_path) is None:
+                raise CliError(
+                    f"AI backend `{config.ai_backend}` binary not found. "
+                    "Install it or set ai.binary_path before switching to AI mode."
+                )
         set_filter_mode(config, args.mode)
         save_config(paths, config)
         print(f"Filter mode: {config.filter_mode}")
@@ -391,23 +411,33 @@ def cmd_filter(args: argparse.Namespace) -> int:
         else:
             print("AI prompt:")
             print(config.filter_ai_prompt or "(not configured)")
-            print(f"AI endpoint: {config.ai_base_url or '(not configured)'}")
-            print(f"AI model: {config.ai_model or '(not configured)'}")
+            isolation = AI_BACKENDS.get(config.ai_backend, "unknown")
+            print(f"AI backend: {config.ai_backend} ({isolation})")
+            if config.ai_backend == "api":
+                print(f"AI endpoint: {config.ai_base_url or '(not configured)'}")
+                print(f"AI model: {config.ai_model or '(not configured)'}")
+            else:
+                print(f"AI model: {config.ai_model or '(default)'}")
     return EXIT_OK
 
 
 def _config_reference(paths: AppPaths, config: Config) -> str:
     keywords = ", ".join(effective_keywords(config)) or "(empty)"
     prompt = "(set)" if config.filter_ai_prompt.strip() else "(empty)"
-    if os.environ.get("JOBSCRAPER_AI_API_KEY", "").strip():
-        api_key = "(set via environment)"
-    elif get_api_key(paths):
-        api_key = "(set in secrets.json)"
+    try:
+        source = api_key_source(paths)
+    except ConfigError:
+        api_key = "(keyring unavailable; set JOBSCRAPER_AI_API_KEY)"
     else:
-        api_key = "(not set)"
+        if source == "environment":
+            api_key = "(set via environment)"
+        elif source == "keyring":
+            api_key = "(set in OS keyring)"
+        else:
+            api_key = "(not set)"
     lines = [
         f"Config:  {paths.config}",
-        f"Secrets: {paths.secrets}",
+        "Secrets: OS keyring (scoped to data directory)",
         "",
         "How to edit",
         "  js config set KEY VALUE      set one setting (validated before saving)",
@@ -448,21 +478,34 @@ def _config_reference(paths: AppPaths, config: Config) -> str:
         "    Criteria sent to the AI model in AI mode. Default empty.",
         "    Change: js filter ai --edit",
         "",
+        f"  ai.backend = {config.ai_backend}",
+        f"    default api. Supported: {', '.join(AI_BACKENDS)}.",
+        "    Switching to a CLI preset sets classify.when to manual to guard quota.",
+        "    Change: js config set ai.backend claude",
+        "",
         f"  ai.base_url = {config.ai_base_url}",
-        "    default http://127.0.0.1:11434/v1. OpenAI-compatible endpoint. Required in AI mode.",
+        "    default http://127.0.0.1:11434/v1. OpenAI-compatible endpoint. Required for api backend in AI mode.",
         "    Change: js config set ai.base_url http://127.0.0.1:11434/v1",
         "",
         f"  ai.model = {config.ai_model or '(empty)'}",
-        "    Model ID for the endpoint. Default empty; required in AI mode.",
+        "    Model ID. Required for api backend; optional override for CLI presets.",
         "    Change: js config set ai.model qwen2.5:7b",
+        "",
+        f"  ai.binary_path = {config.ai_binary_path or '(auto)'}",
+        "    Optional explicit binary path for CLI presets. Empty enables auto-discovery.",
+        "    Change: js config set ai.binary_path /path/to/claude",
         "",
         f"  ai.timeout_seconds = {config.ai_timeout_seconds}",
         "    Seconds to wait for one AI request. Range 5-600; default 180.",
         "    Raise it for slow local models that need more than 3 minutes.",
         "    Change: js config set ai.timeout_seconds 300",
         "",
+        f"  ai.batch_size = {config.ai_batch_size}",
+        "    Posts per AI classification batch. Range 1-50; default 10.",
+        "    Change: js config set ai.batch_size 10",
+        "",
         f"  ai.api_key = {api_key}",
-        "    Stored in secrets.json, never in config.json. Default not set.",
+        "    Stored in OS keyring, never in config.json or secrets.json. Default not set.",
         "    Change: js config set ai.api_key -",
         "    Env:    JOBSCRAPER_AI_API_KEY overrides the saved key.",
         "",
@@ -481,6 +524,9 @@ def _config_reference(paths: AppPaths, config: Config) -> str:
         f"  filter.fingerprint = {config.filter_fingerprint}",
         "    Hash of the Filter; detects manual edits.",
     ]
+    legacy_warning = legacy_secrets_warning(paths)
+    if legacy_warning:
+        lines.extend(["", legacy_warning])
     return "\n".join(lines)
 
 
@@ -491,6 +537,9 @@ def cmd_config(args: argparse.Namespace) -> int:
         print(_config_reference(paths, config))
         return EXIT_OK
     if command == "show":
+        legacy_warning = legacy_secrets_warning(paths)
+        if legacy_warning:
+            print(legacy_warning, file=sys.stderr)
         print(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK
     if command == "path":
@@ -509,19 +558,35 @@ def cmd_config(args: argparse.Namespace) -> int:
         value = args.value
         if key == "ai.api_key":
             if value is None or value == "-":
-                value = sys.stdin.read().strip()
+                if sys.stdin.isatty():
+                    value = getpass.getpass("AI API key: ").strip()
+                else:
+                    value = sys.stdin.read().strip()
             if not value:
                 value = os.environ.get("JOBSCRAPER_AI_API_KEY", "").strip()
             if not value:
                 raise CliError("API key is empty; not saved")
             save_api_key(paths, value)
-            print("Saved AI API key to secrets.json.")
+            print("Saved AI API key to OS keyring.")
+            legacy_warning = legacy_secrets_warning(paths)
+            if legacy_warning:
+                print(legacy_warning, file=sys.stderr)
             return EXIT_OK
         if value is None:
             raise CliError("a value is required")
-        set_config_value(config, key, value)
+        if key == "filter.mode" and value.strip() == "ai" and config.ai_backend != "api":
+            from .ai import resolve_backend_binary
+
+            if resolve_backend_binary(config.ai_backend, config.ai_binary_path) is None:
+                raise CliError(
+                    f"AI backend `{config.ai_backend}` binary not found. "
+                    "Install it or set ai.binary_path before switching to AI mode."
+                )
+        warning = set_config_value(config, key, value)
         save_config(paths, config)
         print(f"Set {key}.")
+        if warning:
+            print(warning)
         if key == "fetch.interval_minutes":
             print("Schedule changed in config. Run `js schedule install` to apply it.")
         return EXIT_OK
@@ -533,6 +598,9 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     from .fetch import run_fetch
 
     paths, config = _paths_and_config(args)
+    legacy_warning = legacy_secrets_warning(paths)
+    if legacy_warning:
+        print(legacy_warning, file=sys.stderr)
     db = _db(paths)
     try:
         result = run_fetch(paths, config, db)
@@ -579,6 +647,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
     from .classify import run_classify
 
     paths, config = _paths_and_config(args)
+    legacy_warning = legacy_secrets_warning(paths)
+    if legacy_warning:
+        print(legacy_warning, file=sys.stderr)
     db = _db(paths)
     progress = _ClassifyProgress()
     try:
@@ -611,6 +682,62 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
     serve(paths, config, host=args.host, port=args.port)
     return EXIT_OK
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import run_mcp_server
+
+    paths = AppPaths.create(args.data_dir, import_legacy=False)
+    if not paths.config.exists():
+        raise CliError(
+            f"config.json not found at {paths.config}. Run `js init` first."
+        )
+    return run_mcp_server(paths)
+
+
+def cmd_posts(args: argparse.Namespace) -> int:
+    from .bridge import BridgeError, apply_classifications, get_pending_posts
+
+    paths, config = _paths_and_config(args, import_legacy=False)
+    db = _db(paths)
+    command = args.posts_command
+    try:
+        if command == "pending":
+            payload = get_pending_posts(
+                paths,
+                config,
+                db,
+                limit=args.limit,
+                include_failed=args.include_failed,
+                exclude_hashes=args.exclude_hash or [],
+            )
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return EXIT_OK
+        if command == "apply-classification":
+            if not args.stdin:
+                raise CliError("pass --stdin with JSON classification results on stdin")
+            raw = sys.stdin.read()
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise CliError(f"invalid JSON on stdin: {exc}") from exc
+            if not isinstance(data, dict):
+                raise CliError("stdin payload must be a JSON object")
+            if "filter_version" not in data or "results" not in data:
+                raise CliError("stdin payload requires `filter_version` and `results`")
+            result = apply_classifications(
+                paths,
+                config,
+                db,
+                filter_version=data["filter_version"],
+                results=data["results"],
+                model="cli" if data.get("model") is None else data["model"],
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return EXIT_OK
+    except BridgeError as exc:
+        raise CliError(str(exc)) from exc
+    raise CliError("unknown posts command")
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -694,6 +821,18 @@ def build_parser() -> argparse.ArgumentParser:
     channels.add_argument("--none", action="store_true", help="disable every Channel")
     channels.set_defaults(func=cmd_channels)
 
+    ai_cmd = sub.add_parser(
+        "ai",
+        help="interactively choose an AI backend and model",
+        description=(
+            "Open an interactive picker (with a numbered fallback when stdin/stdout "
+            "is not a TTY) to choose between API (OpenAI-compatible) and local CLI "
+            "agent presets (`claude`, `codex`, `opencode`, `agy`), discover available "
+            "models without burning quota, and store optional API keys in the OS keyring."
+        ),
+    )
+    ai_cmd.set_defaults(func=cmd_ai)
+
     filt = sub.add_parser(
         "filter",
         help="inspect or change the Filter",
@@ -746,7 +885,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "config.json is the single source of truth for runtime settings: "
             "fetch interval, classify timing, Filter, AI endpoint, and web bind. "
-            "Secrets live in secrets.json and are never printed. With no "
+            "Secrets live in the OS keyring and are never printed. With no "
             "subcommand, explains every setting."
         ),
     )
@@ -874,6 +1013,67 @@ def build_parser() -> argparse.ArgumentParser:
     ui.add_argument("--port", type=int, help="port (default 8765)")
     ui.set_defaults(func=cmd_ui)
 
+    mcp = sub.add_parser(
+        "mcp",
+        help="run the narrow stdio MCP server for interactive classification",
+        description=(
+            "Serve newline-delimited JSON-RPC 2.0 over stdio exposing only "
+            "get_pending_posts and apply_classifications. Never writes logs to stdout."
+        ),
+    )
+    mcp.set_defaults(func=cmd_mcp)
+
+    posts_cmd = sub.add_parser(
+        "posts",
+        help="read pending Posts or apply validated AI classifications",
+        description=(
+            "Thin CLI equivalents of the `js mcp` bridge tools for interactive "
+            "agents without MCP support."
+        ),
+    )
+    posts_sub = posts_cmd.add_subparsers(dest="posts_command", metavar="SUBCOMMAND")
+    posts_pending = posts_sub.add_parser(
+        "pending",
+        help="list Pending (and optionally Failed) Posts as JSON",
+        description="Return filter_version, criteria, counts, and a batch of Posts.",
+    )
+    posts_pending.add_argument(
+        "--json",
+        action="store_true",
+        help="output JSON (default)",
+    )
+    posts_pending.add_argument(
+        "--limit",
+        type=int,
+        default=10,
+        help="batch size (clamped to 1..50, default 10)",
+    )
+    posts_pending.add_argument(
+        "--include-failed",
+        action="store_true",
+        help="include Failed Posts alongside Pending Posts",
+    )
+    posts_pending.add_argument(
+        "--exclude-hash",
+        action="append",
+        metavar="HASH",
+        help="exclude a Post hash from this batch (repeatable)",
+    )
+    posts_apply = posts_sub.add_parser(
+        "apply-classification",
+        help="apply validated AI classifications from JSON on stdin",
+        description=(
+            "Apply match/reason classification results using the single-writer "
+            "validated transaction under classify.lock."
+        ),
+    )
+    posts_apply.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read JSON payload from stdin",
+    )
+    posts_cmd.set_defaults(func=cmd_posts)
+
     status = sub.add_parser(
         "status",
         help="show counts, runs, Channel progress, and errors",
@@ -942,7 +1142,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         return 130
-    except (CliError, ConfigError, DatabaseError, SchedulerError, WhatsAppError) as exc:
+    except (AIFatalError, CliError, ConfigError, DatabaseError, SchedulerError, WhatsAppError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except OSError as exc:

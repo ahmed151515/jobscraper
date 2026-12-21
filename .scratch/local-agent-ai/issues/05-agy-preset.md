@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Shared CLI runner, fatal-error abort, and pre-run rolling backup)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Binary discovery checks `ai.binary_path` -> `PATH` -> `%LOCALAPPDATA%\agy\bin\agy.exe`.
 - [ ] `agy` preset runs `agy.exe -p --output-format json --json-schema <schema> --disable-slash-commands --sandbox --print-timeout <Ns>` (matching `ai.timeout_seconds`, optional `--model <id>`), passes the prompt on closed UTF-8 `stdin`, and never passes `--dangerously-skip-permissions`.

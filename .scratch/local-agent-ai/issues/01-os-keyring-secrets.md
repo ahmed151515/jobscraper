@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `keyring` is declared as a runtime dependency and stores/reads/deletes `ai_api_key` under a service name plus a deterministic hash of the resolved data-directory path, so separate project folders do not overwrite each other.
 - [ ] `JOBSCRAPER_AI_API_KEY` overrides the OS keyring value when set.

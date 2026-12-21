@@ -13,6 +13,7 @@ dependencies = [
   "neonize==0.5.2",
   "filelock>=3.13",
   "questionary>=2.0",
+  "keyring>=25",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +28,7 @@ jobscraper = "jobscraper.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-jobscraper = ["migrations/*.sql", "web/static/*"]
+jobscraper = ["migrations/*.sql", "web/static/*", "skills/*.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
