@@ -758,3 +758,51 @@ def test_schedule_install_uses_config_interval(app_paths, config, monkeypatch, c
     assert code == 0
     assert captured["interval"] == 30
     assert "Installed every 30 minutes." in out
+
+
+def test_fetch_source_wuzzuf_forwards_source_and_prints_summary(
+    app_paths, config, monkeypatch, capsys
+):
+    from jobscraper.config import set_filter_keywords
+    from jobscraper.models import ClassifyResult
+
+    config.classify_when = "on_fetch"
+    set_filter_keywords(config, ["python"])
+    save_config(app_paths, config)
+    captured = {}
+
+    def fake_run_fetch(paths, cfg, db, *, source=None):
+        captured["source"] = source
+        return FetchResult(
+            new_posts=4,
+            sources_total=1,
+            sources_ok=1,
+            sources={
+                "wuzzuf": {"new": 4, "skipped_seen": 6, "fetched": 10}
+            },
+        )
+
+    monkeypatch.setattr("jobscraper.fetch.run_fetch", fake_run_fetch)
+    monkeypatch.setattr(
+        "jobscraper.classify.run_classify",
+        lambda paths, cfg, db, progress=None: ClassifyResult(
+            total=4, matched=2, message="Classified 4: 2 matched."
+        ),
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "fetch", "--source", "wuzzuf"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert captured["source"] == "wuzzuf"
+    assert "[wuzzuf] 4 new, 6 skipped (seen), 10 fetched" in out
+    assert "Classified 4" in out
+
+
+def test_fetch_source_invalid_exits_nonzero(app_paths, capsys):
+    import pytest
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--data-dir", str(app_paths.root), "fetch", "--source", "invalid"])
+    assert exc_info.value.code != 0
+    assert "invalid" in capsys.readouterr().err

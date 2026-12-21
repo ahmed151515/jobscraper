@@ -298,3 +298,102 @@ def test_from_dict_rejects_non_string_backend():
     }
     with pytest.raises(ConfigError):
         Config.from_dict(raw)
+
+
+def test_legacy_config_omitting_sources_loads_wuzzuf_defaults(app_paths):
+    legacy = {
+        "schema_version": 1,
+        "fetch": {"interval_minutes": 15},
+        "classify": {"when": "on_fetch"},
+        "filter": {
+            "mode": "keywords",
+            "keywords": ["python"],
+            "ai_prompt": "",
+            "version": 1,
+            "fingerprint": "",
+        },
+        "ai": {
+            "backend": "api",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "qwen2.5:7b",
+            "timeout_seconds": 120,
+            "batch_size": 10,
+        },
+        "web": {"host": "127.0.0.1", "port": 8765},
+    }
+    app_paths.root.mkdir(parents=True, exist_ok=True)
+    app_paths.config.write_text(json.dumps(legacy), encoding="utf-8")
+
+    loaded = load_config(app_paths)
+
+    assert loaded.schema_version == 1
+    assert loaded.wuzzuf.enabled is False
+    assert loaded.wuzzuf.max_new_per_run == 200
+    assert loaded.wuzzuf.page_size == 25
+    assert loaded.wuzzuf.request_delay_seconds == 1.0
+    assert loaded.to_dict()["sources"]["wuzzuf"] == {
+        "enabled": False,
+        "max_new_per_run": 200,
+        "page_size": 25,
+        "request_delay_seconds": 1.0,
+    }
+
+
+def test_sources_wuzzuf_round_trips(app_paths):
+    config = load_config(app_paths, create=True)
+    config.wuzzuf.enabled = True
+    config.wuzzuf.max_new_per_run = 100
+    config.wuzzuf.page_size = 40
+    config.wuzzuf.request_delay_seconds = 1.5
+    save_config(app_paths, config)
+
+    loaded = load_config(app_paths)
+    assert loaded.schema_version == 1
+    assert loaded.wuzzuf.enabled is True
+    assert loaded.wuzzuf.max_new_per_run == 100
+    assert loaded.wuzzuf.page_size == 40
+    assert loaded.wuzzuf.request_delay_seconds == 1.5
+
+
+@pytest.mark.parametrize(
+    "bad_sources",
+    [
+        "not-an-object",
+        [],
+        None,
+        {"wuzzuf": "not-an-object"},
+        {"wuzzuf": []},
+        {"wuzzuf": None},
+        {"wuzzuf": {"enabled": "true"}},
+        {"wuzzuf": {"enabled": 1}},
+        {"wuzzuf": {"max_new_per_run": 0}},
+        {"wuzzuf": {"max_new_per_run": 1001}},
+        {"wuzzuf": {"max_new_per_run": True}},
+        {"wuzzuf": {"max_new_per_run": 25.5}},
+        {"wuzzuf": {"page_size": 9}},
+        {"wuzzuf": {"page_size": 51}},
+        {"wuzzuf": {"page_size": False}},
+        {"wuzzuf": {"request_delay_seconds": -0.5}},
+        {"wuzzuf": {"request_delay_seconds": True}},
+        {"wuzzuf": {"request_delay_seconds": "slow"}},
+    ],
+)
+def test_invalid_sources_rejected_without_overwriting_config(app_paths, bad_sources):
+    valid = load_config(app_paths, create=True)
+    original_text = app_paths.config.read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        raw = valid.to_dict()
+        raw["sources"] = bad_sources
+        parsed = Config.from_dict(raw)
+        validate_config(parsed)
+
+    assert app_paths.config.read_text(encoding="utf-8") == original_text
+
+
+@pytest.mark.parametrize("bad_delay", [float("nan"), float("inf"), float("-inf"), -1.0])
+def test_validate_config_rejects_non_finite_or_negative_delay(bad_delay):
+    cfg = Config()
+    cfg.wuzzuf.request_delay_seconds = bad_delay
+    with pytest.raises(ConfigError):
+        validate_config(cfg)

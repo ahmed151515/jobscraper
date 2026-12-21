@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class FetchResult:
     errors: list[str] = field(default_factory=list)
     skipped: bool = False
     message: str = ""
+    sources_total: int = 0
+    sources_ok: int = 0
+    sources_failed: int = 0
+    sources: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass

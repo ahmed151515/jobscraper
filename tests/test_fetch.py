@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
+import sys
 import threading
 
 import pytest
 from filelock import FileLock
 
-from jobscraper.errors import FetchLocked, WhatsAppError
+from jobscraper.errors import FetchLocked, SourceError, WhatsAppError
 from jobscraper.fetch import _collect_pages, run_fetch
 from jobscraper.models import ChannelInfo, FetchedItem
+from jobscraper.wuzzuf import WuzzufFetchSummary
 
 
 def _items(start: int, end: int, channel: str = "a@newsletter") -> list[FetchedItem]:
@@ -222,3 +225,132 @@ def test_run_fetch_raises_when_whatsapp_lock_is_held(app_paths, config, db):
 
     assert fake.started is False
     assert not FileLock(str(app_paths.lock("fetch.lock"))).is_locked
+
+
+def test_run_fetch_source_wuzzuf_skips_whatsapp_lock_and_import(
+    app_paths, config, db, monkeypatch
+):
+    monkeypatch.delitem(sys.modules, "jobscraper.whatsapp", raising=False)
+    monkeypatch.delitem(sys.modules, "neonize", raising=False)
+
+    def forbid_whatsapp(*args, **kwargs):
+        raise AssertionError("WhatsApp session_factory must not be called")
+
+    def fake_wuzzuf(database, wuzzuf_cfg):
+        return WuzzufFetchSummary(
+            new_posts=3, skipped_seen=4, fetched=7, completed=True, truncated=False
+        )
+
+    # Holding whatsapp.lock must NOT block --source wuzzuf
+    with FileLock(str(app_paths.lock("whatsapp.lock"))):
+        result = run_fetch(
+            app_paths,
+            config,
+            db,
+            source="wuzzuf",
+            session_factory=forbid_whatsapp,
+            wuzzuf_runner=fake_wuzzuf,
+        )
+
+    assert "jobscraper.whatsapp" not in sys.modules
+    assert "neonize" not in sys.modules
+    assert result.new_posts == 3
+    assert result.sources_total == 1
+    assert result.sources_ok == 1
+    assert result.sources_failed == 0
+    assert result.sources["wuzzuf"]["new"] == 3
+    assert result.sources["wuzzuf"]["skipped_seen"] == 4
+    assert result.sources["wuzzuf"]["fetched"] == 7
+
+    run = db.latest_fetch_run()
+    assert run["status"] == "ok"
+    assert run["sources_total"] == 1
+    assert run["sources_ok"] == 1
+    assert run["sources_failed"] == 0
+    assert json.loads(run["sources_json"])["wuzzuf"]["new"] == 3
+
+
+def test_run_fetch_skips_disabled_wuzzuf_on_combined_run(app_paths, config, db):
+    config.wuzzuf.enabled = False
+    called = False
+
+    def fake_wuzzuf(database, wuzzuf_cfg):
+        nonlocal called
+        called = True
+        return WuzzufFetchSummary()
+
+    fake = FakeSession({})
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        wuzzuf_runner=fake_wuzzuf,
+    )
+    assert called is False
+    assert result.sources_total == 0
+
+
+def test_run_fetch_combined_isolates_wuzzuf_failure_from_whatsapp(
+    app_paths, config, db
+):
+    config.wuzzuf.enabled = True
+    db.sync_channels([ChannelInfo("a@newsletter", "A")])
+    db.set_channel_enabled("a@newsletter", True)
+    fake = FakeSession({0: _items(1, 2)})
+
+    def failing_wuzzuf(database, wuzzuf_cfg):
+        raise SourceError("Wuzzuf blocked or rate-limited request (HTTP 403)")
+
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        wuzzuf_runner=failing_wuzzuf,
+    )
+
+    assert result.channels_ok == 1
+    assert result.new_posts == 2
+    assert result.sources_total == 2
+    assert result.sources_ok == 1
+    assert result.sources_failed == 1
+    assert any("403" in err for err in result.errors)
+    assert db.latest_fetch_run()["sources_failed"] == 1
+    assert db.latest_fetch_run()["status"] == "ok"
+
+
+def test_run_fetch_combined_isolates_whatsapp_failure_from_wuzzuf(
+    app_paths, config, db
+):
+    config.wuzzuf.enabled = True
+    db.sync_channels([ChannelInfo("a@newsletter", "A")])
+    db.set_channel_enabled("a@newsletter", True)
+
+    class BrokenSession(FakeSession):
+        def start(self):
+            raise WhatsAppError("WhatsApp disconnected")
+
+    def fake_wuzzuf(database, wuzzuf_cfg):
+        return WuzzufFetchSummary(new_posts=3, skipped_seen=1, fetched=4, completed=True)
+
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: BrokenSession({}),
+        wuzzuf_runner=fake_wuzzuf,
+    )
+
+    assert result.new_posts == 3
+    assert result.sources_total == 2
+    assert result.sources_ok == 1
+    assert result.sources_failed == 1
+    assert any("WhatsApp disconnected" in err for err in result.errors)
+    assert db.latest_fetch_run()["sources_ok"] == 1
+    assert db.latest_fetch_run()["sources_failed"] == 1
+
+
+def test_run_fetch_rejects_unknown_source(app_paths, config, db):
+    with pytest.raises(ValueError, match="Unknown source"):
+        run_fetch(app_paths, config, db, source="linkedin")

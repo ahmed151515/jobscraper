@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -37,6 +38,13 @@ MAX_AI_BATCH_SIZE = 50
 MIN_AI_TIMEOUT = 5
 MAX_AI_TIMEOUT = 600
 DEFAULT_WEB_PORT = 8765
+DEFAULT_WUZZUF_MAX_NEW_PER_RUN = 200
+MIN_WUZZUF_MAX_NEW_PER_RUN = 1
+MAX_WUZZUF_MAX_NEW_PER_RUN = 1000
+DEFAULT_WUZZUF_PAGE_SIZE = 25
+MIN_WUZZUF_PAGE_SIZE = 10
+MAX_WUZZUF_PAGE_SIZE = 50
+DEFAULT_WUZZUF_REQUEST_DELAY_SECONDS = 1.0
 
 AI_BACKENDS: dict[str, str] = {
     "api": "zero-tool",
@@ -52,6 +60,54 @@ CLI_AI_BACKENDS: tuple[str, ...] = tuple(
 
 class ConfigError(RuntimeError):
     """Configuration is missing, invalid, or incomplete."""
+
+
+@dataclass
+class WuzzufSourceConfig:
+    enabled: bool = False
+    max_new_per_run: int = DEFAULT_WUZZUF_MAX_NEW_PER_RUN
+    page_size: int = DEFAULT_WUZZUF_PAGE_SIZE
+    request_delay_seconds: float = DEFAULT_WUZZUF_REQUEST_DELAY_SECONDS
+
+
+def _parse_wuzzuf_config(data: dict[str, Any]) -> WuzzufSourceConfig:
+    if "sources" not in data:
+        return WuzzufSourceConfig()
+    sources = data["sources"]
+    if not isinstance(sources, dict):
+        raise ConfigError("config.json `sources` must be an object")
+    if "wuzzuf" not in sources:
+        return WuzzufSourceConfig()
+    raw = sources["wuzzuf"]
+    if not isinstance(raw, dict):
+        raise ConfigError("config.json `sources.wuzzuf` must be an object")
+
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("config.json sources.wuzzuf.enabled must be a boolean")
+
+    max_new = raw.get("max_new_per_run", DEFAULT_WUZZUF_MAX_NEW_PER_RUN)
+    if isinstance(max_new, bool) or not isinstance(max_new, int):
+        raise ConfigError(
+            "config.json sources.wuzzuf.max_new_per_run must be an integer"
+        )
+
+    page_size = raw.get("page_size", DEFAULT_WUZZUF_PAGE_SIZE)
+    if isinstance(page_size, bool) or not isinstance(page_size, int):
+        raise ConfigError("config.json sources.wuzzuf.page_size must be an integer")
+
+    delay = raw.get("request_delay_seconds", DEFAULT_WUZZUF_REQUEST_DELAY_SECONDS)
+    if isinstance(delay, bool) or not isinstance(delay, (int, float)):
+        raise ConfigError(
+            "config.json sources.wuzzuf.request_delay_seconds must be a number"
+        )
+
+    return WuzzufSourceConfig(
+        enabled=enabled,
+        max_new_per_run=max_new,
+        page_size=page_size,
+        request_delay_seconds=float(delay),
+    )
 
 
 @dataclass
@@ -72,6 +128,7 @@ class Config:
     ai_batch_size: int = DEFAULT_AI_BATCH_SIZE
     web_host: str = "127.0.0.1"
     web_port: int = DEFAULT_WEB_PORT
+    wuzzuf: WuzzufSourceConfig = field(default_factory=WuzzufSourceConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +151,14 @@ class Config:
                 "batch_size": self.ai_batch_size,
             },
             "web": {"host": self.web_host, "port": self.web_port},
+            "sources": {
+                "wuzzuf": {
+                    "enabled": self.wuzzuf.enabled,
+                    "max_new_per_run": self.wuzzuf.max_new_per_run,
+                    "page_size": self.wuzzuf.page_size,
+                    "request_delay_seconds": self.wuzzuf.request_delay_seconds,
+                }
+            },
         }
 
     @classmethod
@@ -132,6 +197,7 @@ class Config:
             raw_batch = ai.get("batch_size", DEFAULT_AI_BATCH_SIZE)
             if isinstance(raw_batch, bool):
                 raise ConfigError("config.json ai.batch_size must be an integer")
+            wuzzuf = _parse_wuzzuf_config(data)
             return cls(
                 schema_version=int(data.get("schema_version", CONFIG_VERSION)),
                 fetch_interval_minutes=int(
@@ -151,6 +217,7 @@ class Config:
                 ai_batch_size=int(raw_batch),
                 web_host=str(web.get("host", "127.0.0.1") or "127.0.0.1"),
                 web_port=int(web.get("port", DEFAULT_WEB_PORT)),
+                wuzzuf=wuzzuf,
             )
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"invalid config.json: {exc}") from exc
@@ -282,6 +349,43 @@ def validate_config(config: Config, *, require_filter: bool = False) -> None:
         raise ConfigError("web.host must not be empty")
     if not isinstance(config.web_port, int) or not (1 <= config.web_port <= 65535):
         raise ConfigError("web.port must be an integer from 1 to 65535")
+    if not isinstance(config.wuzzuf, WuzzufSourceConfig):
+        raise ConfigError("sources.wuzzuf must be a WuzzufSourceConfig")
+    if not isinstance(config.wuzzuf.enabled, bool):
+        raise ConfigError("sources.wuzzuf.enabled must be a boolean")
+    if (
+        isinstance(config.wuzzuf.max_new_per_run, bool)
+        or not isinstance(config.wuzzuf.max_new_per_run, int)
+        or not (
+            MIN_WUZZUF_MAX_NEW_PER_RUN
+            <= config.wuzzuf.max_new_per_run
+            <= MAX_WUZZUF_MAX_NEW_PER_RUN
+        )
+    ):
+        raise ConfigError(
+            f"sources.wuzzuf.max_new_per_run must be an integer from "
+            f"{MIN_WUZZUF_MAX_NEW_PER_RUN} to {MAX_WUZZUF_MAX_NEW_PER_RUN}"
+        )
+    if (
+        isinstance(config.wuzzuf.page_size, bool)
+        or not isinstance(config.wuzzuf.page_size, int)
+        or not (
+            MIN_WUZZUF_PAGE_SIZE <= config.wuzzuf.page_size <= MAX_WUZZUF_PAGE_SIZE
+        )
+    ):
+        raise ConfigError(
+            f"sources.wuzzuf.page_size must be an integer from "
+            f"{MIN_WUZZUF_PAGE_SIZE} to {MAX_WUZZUF_PAGE_SIZE}"
+        )
+    if (
+        isinstance(config.wuzzuf.request_delay_seconds, bool)
+        or not isinstance(config.wuzzuf.request_delay_seconds, (int, float))
+        or not math.isfinite(config.wuzzuf.request_delay_seconds)
+        or config.wuzzuf.request_delay_seconds < 0.0
+    ):
+        raise ConfigError(
+            "sources.wuzzuf.request_delay_seconds must be a finite number >= 0"
+        )
 
     if require_filter:
         if config.filter_mode == "keywords":

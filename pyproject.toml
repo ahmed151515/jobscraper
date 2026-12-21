@@ -14,6 +14,7 @@ dependencies = [
   "filelock>=3.13",
   "questionary>=2.0",
   "keyring>=25",
+  "tzdata",
 ]
 
 [project.optional-dependencies]

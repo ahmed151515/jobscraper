@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -11,7 +12,9 @@ from typing import Any, Iterable, Iterator
 from .hashing import post_hash
 from .models import ChannelInfo, Counts, FetchedItem, StatusData
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+_UNSET: Any = object()
+_SQLITE_IN_CHUNK = 500
 _TABS = {
     "unreviewed": "c.status = 'matched' AND p.reviewed_at IS NULL",
     "rejected": "c.status = 'rejected'",
@@ -26,6 +29,57 @@ class DatabaseError(RuntimeError):
 
 def utc_now() -> int:
     return int(time.time())
+
+
+_ALTER_ADD_COLUMN_RE = re.compile(
+    r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\b",
+    re.IGNORECASE,
+)
+
+
+def _split_sql_statements(sql: str) -> list[str]:
+    statements: list[str] = []
+    buffer: list[str] = []
+    for line in sql.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        buffer.append(line)
+        chunk = "\n".join(buffer)
+        if sqlite3.complete_statement(chunk):
+            statement = chunk.strip()
+            if statement:
+                statements.append(statement)
+            buffer.clear()
+    leftover = "\n".join(buffer).strip()
+    if leftover:
+        statements.append(leftover)
+    return statements
+
+
+def _execute_sql_statements(connection: sqlite3.Connection, sql: str) -> None:
+    for statement in _split_sql_statements(sql):
+        connection.execute(statement)
+
+
+def _apply_migration_002(connection: sqlite3.Connection, sql: str) -> None:
+    """Apply migration 002 idempotently inside the caller's active transaction."""
+    columns_cache: dict[str, set[str]] = {}
+    for statement in _split_sql_statements(sql):
+        match = _ALTER_ADD_COLUMN_RE.match(statement)
+        if match:
+            table, column = match.group(1), match.group(2)
+            if table not in columns_cache:
+                columns_cache[table] = {
+                    str(row[1])
+                    for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+            if column in columns_cache[table]:
+                continue
+            connection.execute(statement)
+            columns_cache[table].add(column)
+        else:
+            connection.execute(statement)
 
 
 class Database:
@@ -62,9 +116,11 @@ class Database:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        schema = (
-            Path(__file__).parent / "migrations" / "001_initial.sql"
-        ).read_text(encoding="utf-8")
+        migrations_dir = Path(__file__).parent / "migrations"
+        initial_sql = (migrations_dir / "001_initial.sql").read_text(encoding="utf-8")
+        migration_002 = (migrations_dir / "002_multi_source.sql").read_text(
+            encoding="utf-8"
+        )
         with self.connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version > SCHEMA_VERSION:
@@ -72,8 +128,27 @@ class Database:
                     f"database schema version {version} is newer than this program"
                 )
             connection.execute("PRAGMA journal_mode=WAL")
-            connection.executescript(schema)
-            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            if version == 0:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    _execute_sql_statements(connection, initial_sql)
+                    _apply_migration_002(connection, migration_002)
+                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                except BaseException:
+                    connection.execute("ROLLBACK")
+                    raise
+                else:
+                    connection.execute("COMMIT")
+            elif version == 1:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    _apply_migration_002(connection, migration_002)
+                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                except BaseException:
+                    connection.execute("ROLLBACK")
+                    raise
+                else:
+                    connection.execute("COMMIT")
 
     # Channels ---------------------------------------------------------
 
@@ -258,6 +333,205 @@ class Database:
                     (now, channel_jid),
                 )
 
+    # Sources -----------------------------------------------------------
+
+    def upsert_source(
+        self,
+        source_key: str,
+        *,
+        name: str,
+        kind: str,
+        enabled: bool | None = None,
+        updated_at: int | None = None,
+    ) -> None:
+        now = updated_at if updated_at is not None else utc_now()
+        with self.transaction() as connection:
+            if enabled is None:
+                connection.execute(
+                    """
+                    INSERT INTO sources(source_key, name, kind, enabled, updated_at)
+                    VALUES (?, ?, ?, 0, ?)
+                    ON CONFLICT(source_key) DO UPDATE SET
+                        name=excluded.name,
+                        kind=excluded.kind,
+                        updated_at=excluded.updated_at
+                    """,
+                    (source_key, name, kind, now),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO sources(source_key, name, kind, enabled, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(source_key) DO UPDATE SET
+                        name=excluded.name,
+                        kind=excluded.kind,
+                        enabled=excluded.enabled,
+                        updated_at=excluded.updated_at
+                    """,
+                    (source_key, name, kind, 1 if enabled else 0, now),
+                )
+
+    def get_source(self, source_key: str) -> dict[str, Any] | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM sources WHERE source_key=?", (source_key,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM sources ORDER BY name COLLATE NOCASE, source_key"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_source_state(
+        self,
+        source_key: str,
+        *,
+        last_fetched_at: int | None = _UNSET,
+        last_error: str | None = _UNSET,
+        cursor: str | None = _UNSET,
+        enabled: bool | None = _UNSET,
+        updated_at: int | None = None,
+    ) -> bool:
+        assignments: list[str] = ["updated_at=?"]
+        params: list[Any] = [updated_at if updated_at is not None else utc_now()]
+        if last_fetched_at is not _UNSET:
+            assignments.append("last_fetched_at=?")
+            params.append(last_fetched_at)
+        if last_error is not _UNSET:
+            assignments.append("last_error=?")
+            params.append(last_error)
+        if cursor is not _UNSET:
+            assignments.append("cursor=?")
+            params.append(cursor)
+        if enabled is not _UNSET:
+            assignments.append("enabled=?")
+            params.append(1 if enabled else 0)
+        params.append(source_key)
+        sql = f"UPDATE sources SET {', '.join(assignments)} WHERE source_key=?"
+        with self.transaction() as connection:
+            cur = connection.execute(sql, params)
+            return cur.rowcount > 0
+
+    def existing_external_ids(
+        self, source_key: str, external_ids: Iterable[str] | None = None
+    ) -> set[str]:
+        with self.connection() as connection:
+            if external_ids is None:
+                rows = connection.execute(
+                    "SELECT external_id FROM post_sources WHERE source_key=?",
+                    (source_key,),
+                ).fetchall()
+                return {str(row[0]) for row in rows}
+            candidates = [str(item) for item in external_ids if item is not None]
+            if not candidates:
+                return set()
+            found: set[str] = set()
+            for start in range(0, len(candidates), _SQLITE_IN_CHUNK):
+                chunk = candidates[start : start + _SQLITE_IN_CHUNK]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"SELECT external_id FROM post_sources "
+                    f"WHERE source_key=? AND external_id IN ({placeholders})",
+                    [source_key, *chunk],
+                ).fetchall()
+                found.update(str(row[0]) for row in rows)
+            return found
+
+    def save_external_post(
+        self,
+        source_key: str,
+        external_id: str,
+        content: str,
+        *,
+        title: str | None = None,
+        company: str | None = None,
+        url: str | None = None,
+        location: str | None = None,
+        work_mode: str | None = None,
+        career_level: str | None = None,
+        work_type: str | None = None,
+        categories: str | None = None,
+        published_at: int | None = None,
+        expires_at: int | None = None,
+        salary: str | None = None,
+        fetched_at: int | None = None,
+    ) -> bool:
+        """Persist one external Source Post with strict (source_key, external_id) dedup.
+
+        Returns True when a new ``posts`` row was inserted, False when the
+        External ID was already recorded or an exact ``post_hash`` already existed
+        (in which case ``post_sources`` is linked to that existing Post without
+        modifying its content or resetting its classification).
+        """
+        text = (content or "").strip()
+        if not text:
+            return False
+        now = fetched_at if fetched_at is not None else utc_now()
+        digest = post_hash(text)
+        with self.transaction() as connection:
+            seen = connection.execute(
+                "SELECT 1 FROM post_sources WHERE source_key=? AND external_id=?",
+                (source_key, external_id),
+            ).fetchone()
+            if seen is not None:
+                return False
+            exists = connection.execute(
+                "SELECT 1 FROM posts WHERE hash=?", (digest,)
+            ).fetchone()
+            created = False
+            if exists is None:
+                connection.execute(
+                    """
+                    INSERT INTO posts(
+                        hash, content, first_seen_at,
+                        title, company, url, location, work_mode,
+                        career_level, work_type, categories,
+                        published_at, expires_at, salary
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        digest,
+                        text,
+                        now,
+                        title,
+                        company,
+                        url,
+                        location,
+                        work_mode,
+                        career_level,
+                        work_type,
+                        categories,
+                        published_at,
+                        expires_at,
+                        salary,
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO classifications(post_hash, status) "
+                    "VALUES (?, 'pending')",
+                    (digest,),
+                )
+                created = True
+            else:
+                connection.execute(
+                    "INSERT OR IGNORE INTO classifications(post_hash, status) "
+                    "VALUES (?, 'pending')",
+                    (digest,),
+                )
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO post_sources
+                    (post_hash, source_key, external_id, first_seen_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (digest, source_key, external_id, now),
+            )
+            return created
+
     # Runs --------------------------------------------------------------
 
     def start_fetch_run(self) -> int:
@@ -278,13 +552,18 @@ class Database:
         channels_failed: int,
         new_posts: int,
         error: str | None = None,
+        sources_total: int = 0,
+        sources_ok: int = 0,
+        sources_failed: int = 0,
+        sources_json: str | None = None,
     ) -> None:
         with self.transaction() as connection:
             connection.execute(
                 """
                 UPDATE fetch_runs
                 SET finished_at=?, status=?, channels_total=?, channels_ok=?,
-                    channels_failed=?, new_posts=?, error=?
+                    channels_failed=?, new_posts=?, error=?,
+                    sources_total=?, sources_ok=?, sources_failed=?, sources_json=?
                 WHERE id=?
                 """,
                 (
@@ -295,6 +574,10 @@ class Database:
                     channels_failed,
                     new_posts,
                     error,
+                    sources_total,
+                    sources_ok,
+                    sources_failed,
+                    sources_json,
                     run_id,
                 ),
             )

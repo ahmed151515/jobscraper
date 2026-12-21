@@ -90,14 +90,26 @@ def _print_fetch_result(result: FetchResult) -> None:
     if result.skipped:
         print(result.message)
         return
-    print(
-        f"Fetch: {result.channels_ok}/{result.channels_total} Channels ok, "
-        f"{result.channels_failed} failed, {result.new_posts} new Posts."
-    )
+    if result.channels_total > 0 or not result.sources:
+        print(
+            f"Fetch: {result.channels_ok}/{result.channels_total} Channels ok, "
+            f"{result.channels_failed} failed, {result.new_posts} new Posts."
+        )
+    for key, info in result.sources.items():
+        if key == "whatsapp":
+            continue
+        if info.get("error"):
+            print(f"[{key}] error: {info['error']}")
+        else:
+            print(
+                f"[{key}] {info.get('new', 0)} new, "
+                f"{info.get('skipped_seen', 0)} skipped (seen), "
+                f"{info.get('fetched', 0)} fetched"
+            )
     if result.message:
         print(result.message)
     for error in result.errors:
-        print(f"  Channel error: {error}")
+        print(f"  Error: {error}")
 
 
 class _ClassifyProgress:
@@ -603,11 +615,14 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         print(legacy_warning, file=sys.stderr)
     db = _db(paths)
     try:
-        result = run_fetch(paths, config, db)
-    except FetchLocked as exc:
+        if getattr(args, "source", None) is not None:
+            result = run_fetch(paths, config, db, source=args.source)
+        else:
+            result = run_fetch(paths, config, db)
+    except (FetchLocked, ValueError) as exc:
         raise CliError(str(exc)) from exc
     _print_fetch_result(result)
-    if result.skipped or result.channels_total == 0:
+    if result.skipped or (result.channels_total == 0 and result.sources_total == 0):
         return EXIT_OK
 
     if config.classify_when != "on_fetch":
@@ -939,13 +954,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     fetch = sub.add_parser(
         "fetch",
-        help="fetch new Channel Posts",
+        help="fetch new Posts from enabled Sources",
         description=(
-            "Connect to WhatsApp, read enabled Channels, and store new Posts. "
-            "Prints the active Filter mode. Works without a complete Filter: "
-            "Posts stay Pending. Classification runs only when classify.when "
-            "is on_fetch (default) and the Filter is complete."
+            "Fetch new Posts from enabled WhatsApp Channels and external Sources "
+            "(such as Wuzzuf). Use --source to run one Source on demand. "
+            "Works without a complete Filter: Posts stay Pending. Classification "
+            "runs only when classify.when is on_fetch (default) and the Filter is complete."
         ),
+    )
+    fetch.add_argument(
+        "--source",
+        choices=["whatsapp", "wuzzuf"],
+        default=None,
+        help="run only one Source (whatsapp or wuzzuf)",
     )
     fetch.set_defaults(func=cmd_fetch)
 
