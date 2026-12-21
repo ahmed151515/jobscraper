@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .hashing import filter_fingerprint
 from .paths import AppPaths
@@ -45,6 +46,52 @@ DEFAULT_WUZZUF_PAGE_SIZE = 25
 MIN_WUZZUF_PAGE_SIZE = 10
 MAX_WUZZUF_PAGE_SIZE = 50
 DEFAULT_WUZZUF_REQUEST_DELAY_SECONDS = 1.0
+WUZZUF_WORK_MODES: tuple[dict[str, str], ...] = (
+    {"value": "on_site", "label": "On-site"},
+    {"value": "hybrid", "label": "Hybrid"},
+    {"value": "remote", "label": "Remote"},
+)
+WUZZUF_WORK_TYPES: tuple[dict[str, str], ...] = (
+    {"value": "full_time", "label": "Full Time"},
+    {"value": "part_time", "label": "Part Time"},
+    {"value": "internship", "label": "Internship"},
+    {"value": "freelance", "label": "Freelance / Project"},
+    {"value": "shift_based", "label": "Shift Based"},
+    {"value": "work_from_home", "label": "Work From Home"},
+    {"value": "volunteering", "label": "Volunteering"},
+    {"value": "student_activity", "label": "Student Activity"},
+)
+WUZZUF_CAREER_LEVELS: tuple[dict[str, str], ...] = (
+    {"value": "Student", "label": "Student"},
+    {"value": "Entry Level", "label": "Entry Level"},
+    {"value": "Experienced", "label": "Experienced"},
+    {"value": "Manager", "label": "Manager"},
+    {"value": "Senior Management", "label": "Senior Management"},
+    {"value": "Not specified", "label": "Not specified"},
+)
+WUZZUF_COMMON_COUNTRIES: tuple[dict[str, str], ...] = (
+    {"value": "EG", "label": "Egypt"},
+    {"value": "SA", "label": "Saudi Arabia"},
+    {"value": "AE", "label": "United Arab Emirates"},
+    {"value": "KW", "label": "Kuwait"},
+    {"value": "QA", "label": "Qatar"},
+    {"value": "BH", "label": "Bahrain"},
+    {"value": "OM", "label": "Oman"},
+    {"value": "JO", "label": "Jordan"},
+    {"value": "LB", "label": "Lebanon"},
+    {"value": "US", "label": "United States"},
+    {"value": "GB", "label": "United Kingdom"},
+    {"value": "DE", "label": "Germany"},
+)
+_WUZZUF_WORK_MODE_VALUES = frozenset(opt["value"] for opt in WUZZUF_WORK_MODES)
+_WUZZUF_LIST_FILTER_FIELDS = (
+    "countries",
+    "cities",
+    "work_modes",
+    "career_levels",
+    "work_types",
+    "work_roles",
+)
 
 AI_BACKENDS: dict[str, str] = {
     "api": "zero-tool",
@@ -64,10 +111,172 @@ class ConfigError(RuntimeError):
 
 @dataclass
 class WuzzufSourceConfig:
+    """Configuration for the Wuzzuf job Source adapter.
+
+    Optional pre-filters default to empty / ``None`` (allow all) and apply to
+    newly fetched active listings before company lookup, DB insertion, and
+    Classification. Editing pre-filters affects newly published jobs going
+    forward; to re-scan recent listings, clear ``sources.cursor`` for
+    ``source_key = 'wuzzuf'`` in ``data.db`` (``UPDATE sources SET cursor = NULL
+    WHERE source_key = 'wuzzuf'``).
+    """
+
     enabled: bool = False
     max_new_per_run: int = DEFAULT_WUZZUF_MAX_NEW_PER_RUN
     page_size: int = DEFAULT_WUZZUF_PAGE_SIZE
     request_delay_seconds: float = DEFAULT_WUZZUF_REQUEST_DELAY_SECONDS
+    countries: list[str] = field(default_factory=list)
+    cities: list[str] = field(default_factory=list)
+    work_modes: list[str] = field(default_factory=list)
+    career_levels: list[str] = field(default_factory=list)
+    work_types: list[str] = field(default_factory=list)
+    work_roles: list[str] = field(default_factory=list)
+    max_experience_years: int | None = None
+
+
+def _normalize_wuzzuf_mode_token(value: str) -> str:
+    return re.sub(r"[\s-]+", "_", value.strip().lower())
+
+
+def _merge_filter_options(
+    canonical: tuple[dict[str, str], ...],
+    observed_values: Iterable[str] | None,
+    *,
+    normalize_value: Any,
+    key_fn: Any,
+    allow_custom: bool,
+) -> list[dict[str, str]]:
+    options = [dict(entry) for entry in canonical]
+    seen = {key_fn(entry["value"]) for entry in options}
+    if not allow_custom or not observed_values:
+        return options
+    extra: list[dict[str, str]] = []
+    for raw in observed_values:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        val = normalize_value(cleaned)
+        k = key_fn(val)
+        if k in seen:
+            continue
+        seen.add(k)
+        extra.append({"value": val, "label": cleaned})
+    extra.sort(key=lambda entry: entry["label"].casefold())
+    return options + extra
+
+
+def wuzzuf_filter_options(
+    *, observed: dict[str, Iterable[str]] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Return GUI-ready metadata describing Wuzzuf pre-filter dimensions.
+
+    Combines canonical known choices for ``work_modes``, ``work_types``,
+    ``career_levels``, and common ``countries`` (including ``EG``) with any
+    observed distinct values (such as ``cities`` and ``work_roles``) gathered
+    from stored Posts or fetched API rows.
+    """
+    obs = observed or {}
+    return {
+        "countries": {
+            "label": "Countries",
+            "type": "multi_select",
+            "allow_custom": True,
+            "options": _merge_filter_options(
+                WUZZUF_COMMON_COUNTRIES,
+                obs.get("countries"),
+                normalize_value=str.upper,
+                key_fn=str.upper,
+                allow_custom=True,
+            ),
+        },
+        "cities": {
+            "label": "Cities",
+            "type": "multi_select",
+            "allow_custom": True,
+            "options": _merge_filter_options(
+                (),
+                obs.get("cities"),
+                normalize_value=lambda s: s,
+                key_fn=str.casefold,
+                allow_custom=True,
+            ),
+        },
+        "work_modes": {
+            "label": "Work modes",
+            "type": "multi_select",
+            "allow_custom": False,
+            "options": _merge_filter_options(
+                WUZZUF_WORK_MODES,
+                obs.get("work_modes"),
+                normalize_value=_normalize_wuzzuf_mode_token,
+                key_fn=_normalize_wuzzuf_mode_token,
+                allow_custom=False,
+            ),
+        },
+        "career_levels": {
+            "label": "Career levels",
+            "type": "multi_select",
+            "allow_custom": True,
+            "options": _merge_filter_options(
+                WUZZUF_CAREER_LEVELS,
+                obs.get("career_levels"),
+                normalize_value=lambda s: s,
+                key_fn=str.casefold,
+                allow_custom=True,
+            ),
+        },
+        "work_types": {
+            "label": "Work types",
+            "type": "multi_select",
+            "allow_custom": True,
+            "options": _merge_filter_options(
+                WUZZUF_WORK_TYPES,
+                obs.get("work_types"),
+                normalize_value=_normalize_wuzzuf_mode_token,
+                key_fn=_normalize_wuzzuf_mode_token,
+                allow_custom=True,
+            ),
+        },
+        "work_roles": {
+            "label": "Work roles",
+            "type": "multi_select",
+            "allow_custom": True,
+            "options": _merge_filter_options(
+                (),
+                obs.get("work_roles"),
+                normalize_value=lambda s: s,
+                key_fn=str.casefold,
+                allow_custom=True,
+            ),
+        },
+        "max_experience_years": {
+            "label": "Max experience (years)",
+            "type": "integer",
+            "min": 0,
+            "allow_custom": True,
+            "options": [],
+        },
+    }
+
+
+def _parse_wuzzuf_str_list(raw: dict[str, Any], key: str) -> list[str]:
+    if key not in raw:
+        return []
+    value = raw[key]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(
+            f"config.json sources.wuzzuf.{key} must be a JSON array of strings"
+        )
+    return list(value)
+
+
+def _validate_wuzzuf_str_list(value: Any, key: str) -> None:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(
+            f"sources.wuzzuf.{key} must be a JSON array of strings"
+        )
 
 
 def _parse_wuzzuf_config(data: dict[str, Any]) -> WuzzufSourceConfig:
@@ -102,11 +311,33 @@ def _parse_wuzzuf_config(data: dict[str, Any]) -> WuzzufSourceConfig:
             "config.json sources.wuzzuf.request_delay_seconds must be a number"
         )
 
+    countries = _parse_wuzzuf_str_list(raw, "countries")
+    cities = _parse_wuzzuf_str_list(raw, "cities")
+    work_modes = _parse_wuzzuf_str_list(raw, "work_modes")
+    career_levels = _parse_wuzzuf_str_list(raw, "career_levels")
+    work_types = _parse_wuzzuf_str_list(raw, "work_types")
+    work_roles = _parse_wuzzuf_str_list(raw, "work_roles")
+
+    max_exp = raw.get("max_experience_years", None)
+    if max_exp is not None and (
+        isinstance(max_exp, bool) or not isinstance(max_exp, int) or max_exp < 0
+    ):
+        raise ConfigError(
+            "config.json sources.wuzzuf.max_experience_years must be a non-negative integer or null"
+        )
+
     return WuzzufSourceConfig(
         enabled=enabled,
         max_new_per_run=max_new,
         page_size=page_size,
         request_delay_seconds=float(delay),
+        countries=countries,
+        cities=cities,
+        work_modes=work_modes,
+        career_levels=career_levels,
+        work_types=work_types,
+        work_roles=work_roles,
+        max_experience_years=max_exp,
     )
 
 
@@ -157,6 +388,13 @@ class Config:
                     "max_new_per_run": self.wuzzuf.max_new_per_run,
                     "page_size": self.wuzzuf.page_size,
                     "request_delay_seconds": self.wuzzuf.request_delay_seconds,
+                    "countries": list(self.wuzzuf.countries),
+                    "cities": list(self.wuzzuf.cities),
+                    "work_modes": list(self.wuzzuf.work_modes),
+                    "career_levels": list(self.wuzzuf.career_levels),
+                    "work_types": list(self.wuzzuf.work_types),
+                    "work_roles": list(self.wuzzuf.work_roles),
+                    "max_experience_years": self.wuzzuf.max_experience_years,
                 }
             },
         }
@@ -385,6 +623,22 @@ def validate_config(config: Config, *, require_filter: bool = False) -> None:
     ):
         raise ConfigError(
             "sources.wuzzuf.request_delay_seconds must be a finite number >= 0"
+        )
+    for field_name in _WUZZUF_LIST_FILTER_FIELDS:
+        _validate_wuzzuf_str_list(getattr(config.wuzzuf, field_name), field_name)
+    for mode in config.wuzzuf.work_modes:
+        if _normalize_wuzzuf_mode_token(mode) not in _WUZZUF_WORK_MODE_VALUES:
+            allowed = ", ".join(sorted(_WUZZUF_WORK_MODE_VALUES))
+            raise ConfigError(
+                f"invalid sources.wuzzuf.work_modes value `{mode}`; expected one of: {allowed}"
+            )
+    if config.wuzzuf.max_experience_years is not None and (
+        isinstance(config.wuzzuf.max_experience_years, bool)
+        or not isinstance(config.wuzzuf.max_experience_years, int)
+        or config.wuzzuf.max_experience_years < 0
+    ):
+        raise ConfigError(
+            "sources.wuzzuf.max_experience_years must be a non-negative integer or null"
         )
 
     if require_filter:

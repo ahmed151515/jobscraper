@@ -12,7 +12,10 @@ from jobscraper.wuzzuf import (
     MAX_PAGES,
     SOURCE_KEY,
     HttpResponse,
+    extract_observed_wuzzuf_options,
     fetch_wuzzuf,
+    get_wuzzuf_filter_options,
+    matches_wuzzuf_prefilters,
     parse_cairo_timestamp,
     strip_html,
 )
@@ -460,3 +463,350 @@ def test_company_lookup_network_failure_falls_back_to_none(db):
         row = dict(conn.execute("SELECT company, content FROM posts").fetchone())
     assert row["company"] is None
     assert "Company:" not in row["content"]
+
+
+def test_prefilters_empty_allow_all_tech_and_nontech(db):
+    def transport(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        if "/api/job?" in url:
+            return _json_response(
+                {
+                    "data": [
+                        _job_item(
+                            "eg-tech",
+                            company_id=None,
+                            country_code="EG",
+                            work_roles=[{"name": "IT/Software Development"}],
+                        ),
+                        _job_item(
+                            "sa-sales",
+                            company_id=None,
+                            country_code="SA",
+                            country_name="Saudi Arabia",
+                            city="Riyadh",
+                            exp_min=10,
+                            workplace="on_site",
+                            career_level="Manager",
+                            work_types=[{"name": "Part Time"}],
+                            work_roles=[{"name": "Sales/Retail"}],
+                        ),
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    cfg = WuzzufSourceConfig(enabled=True, request_delay_seconds=0.0)
+    summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
+    assert summary.new_posts == 2
+    assert summary.filtered == 0
+    assert summary.as_dict()["filtered"] == 0
+    assert db.existing_external_ids(SOURCE_KEY) == {"eg-tech", "sa-sales"}
+
+
+@pytest.mark.parametrize(
+    "cfg_kwargs,item_kwargs,expected",
+    [
+        # countries (case-insensitive ISO code, missing dropped)
+        ({"countries": ["EG"]}, {"country_code": "EG"}, True),
+        ({"countries": ["eg"]}, {"country_code": "EG"}, True),
+        ({"countries": ["EG"]}, {"country_code": "SA"}, False),
+        ({"countries": ["EG"]}, {"country_code": ""}, False),
+        # cities (case-insensitive, missing dropped)
+        ({"cities": ["cairo", "GIZA"]}, {"city": "Cairo"}, True),
+        ({"cities": ["cairo", "GIZA"]}, {"city": "giza"}, True),
+        ({"cities": ["Cairo"]}, {"city": "Alexandria"}, False),
+        ({"cities": ["Cairo"]}, {"city": ""}, False),
+        # work_modes (normalized)
+        ({"work_modes": ["remote", "hybrid"]}, {"workplace": "Hybrid"}, True),
+        ({"work_modes": ["on_site"]}, {"workplace": "On-site"}, True),
+        ({"work_modes": ["remote"]}, {"workplace": "on_site"}, False),
+        ({"work_modes": ["remote"]}, {"workplace": ""}, False),
+        # career_levels (case-insensitive)
+        ({"career_levels": ["entry level", "Experienced"]}, {"career_level": "Entry Level"}, True),
+        ({"career_levels": ["Entry Level"]}, {"career_level": "Manager"}, False),
+        ({"career_levels": ["Entry Level"]}, {"career_level": ""}, False),
+        # work_types (snake_case matches Wuzzuf title case, OR across multi-value)
+        ({"work_types": ["full_time"]}, {"work_types": [{"name": "Full Time"}]}, True),
+        ({"work_types": ["internship"]}, {"work_types": [{"name": "Full Time"}, {"name": "Internship"}]}, True),
+        ({"work_types": ["freelance"]}, {"work_types": [{"name": "Full Time"}]}, False),
+        ({"work_types": ["full_time"]}, {"work_types": []}, False),
+        # work_roles (case-insensitive, OR across multi-value)
+        ({"work_roles": ["it/software development"]}, {"work_roles": [{"name": "IT/Software Development"}]}, True),
+        ({"work_roles": ["Sales/Retail"]}, {"work_roles": [{"name": "Marketing/PR"}, {"name": "Sales/Retail"}]}, True),
+        ({"work_roles": ["Accounting/Finance"]}, {"work_roles": [{"name": "IT/Software Development"}]}, False),
+        ({"work_roles": ["Accounting/Finance"]}, {"work_roles": []}, False),
+        # max_experience_years boundary handling (min <= max passes; min is None passes)
+        ({"max_experience_years": 3}, {"exp_min": 2, "exp_max": 5}, True),
+        ({"max_experience_years": 3}, {"exp_min": 3, "exp_max": 6}, True),
+        ({"max_experience_years": 3}, {"exp_min": 4, "exp_max": 6}, False),
+        ({"max_experience_years": 3}, {"exp_min": None, "exp_max": 5}, True),
+        ({"max_experience_years": 0}, {"exp_min": 0, "exp_max": 1}, True),
+        ({"max_experience_years": 0}, {"exp_min": 1, "exp_max": 3}, False),
+        ({"max_experience_years": 0}, {"exp_min": None, "exp_max": None}, True),
+        # Combined AND across dimensions
+        (
+            {
+                "countries": ["EG"],
+                "cities": ["Cairo", "Giza"],
+                "work_modes": ["hybrid", "remote"],
+                "career_levels": ["Experienced"],
+                "work_types": ["full_time"],
+                "work_roles": ["IT/Software Development"],
+                "max_experience_years": 5,
+            },
+            {
+                "country_code": "EG",
+                "city": "Giza",
+                "workplace": "remote",
+                "career_level": "Experienced",
+                "work_types": [{"name": "Full Time"}],
+                "work_roles": [{"name": "IT/Software Development"}],
+                "exp_min": 4,
+            },
+            True,
+        ),
+        (
+            {
+                "countries": ["EG"],
+                "cities": ["Cairo"],
+                "max_experience_years": 5,
+            },
+            {
+                "country_code": "EG",
+                "city": "Cairo",
+                "exp_min": 6,
+            },
+            False,
+        ),
+    ],
+)
+def test_matches_wuzzuf_prefilters(cfg_kwargs, item_kwargs, expected):
+    cfg = WuzzufSourceConfig(**cfg_kwargs)
+    attrs = _job_item("job-test", **item_kwargs)["attributes"]
+    assert matches_wuzzuf_prefilters(attrs, cfg) is expected
+
+
+def test_prefilters_drop_before_company_lookup_and_db_insert_and_advance_cursor(db):
+    calls: list[str] = []
+
+    def transport(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        calls.append(url)
+        if "/api/job?" in url:
+            return _json_response(
+                {
+                    "data": [
+                        # Dropped by country -> must NOT call /api/company/comp-sa
+                        _job_item(
+                            "sa-1",
+                            company_id="comp-sa",
+                            country_code="SA",
+                            posted_at="12/21/2026 22:00:00",
+                        ),
+                        # Dropped by exp_min -> must NOT call /api/company/comp-senior
+                        _job_item(
+                            "eg-senior",
+                            company_id="comp-senior",
+                            country_code="EG",
+                            exp_min=7,
+                            posted_at="12/21/2026 21:58:00",
+                        ),
+                        # Passes -> MUST call /api/company/comp-ok and save
+                        _job_item(
+                            "eg-ok",
+                            company_id="comp-ok",
+                            country_code="EG",
+                            city="cairo",
+                            exp_min=3,
+                            posted_at="12/21/2026 21:55:00",
+                        ),
+                    ]
+                }
+            )
+        if url.endswith("/api/company/comp-ok"):
+            return _json_response({"data": {"id": "comp-ok", "attributes": {"name": "Cairo Tech"}}})
+        raise AssertionError(f"Unexpected company lookup: {url}")
+
+    cfg = WuzzufSourceConfig(
+        enabled=True,
+        countries=["EG"],
+        cities=["Cairo"],
+        max_experience_years=3,
+        page_size=10,
+        request_delay_seconds=0.0,
+    )
+    summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
+
+    assert summary.new_posts == 1
+    assert summary.filtered == 2
+    assert summary.fetched == 3
+    assert summary.completed is True
+    assert summary.truncated is False
+
+    company_calls = [u for u in calls if "/api/company/" in u]
+    assert company_calls == ["https://wuzzuf.net/api/company/comp-ok"]
+    assert db.existing_external_ids(SOURCE_KEY) == {"eg-ok"}
+    assert db.counts().pending == 1
+    # Cursor advances past the newest fetched postedAt (22:00:00 Cairo -> 20:00:00 UTC),
+    # even though sa-1 was pre-filtered out.
+    assert db.get_source(SOURCE_KEY)["cursor"] == str(_utc_epoch(2026, 12, 21, 20, 0, 0))
+
+
+def test_prefilters_all_filtered_page_still_advances_cursor_on_clean_sweep(db):
+    def transport(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        if "/api/job?" in url:
+            return _json_response(
+                {
+                    "data": [
+                        _job_item(
+                            "us-1",
+                            company_id="comp-never",
+                            country_code="US",
+                            posted_at="12/21/2026 22:05:00",
+                        ),
+                    ]
+                }
+            )
+        raise AssertionError(f"Should never look up company: {url}")
+
+    cfg = WuzzufSourceConfig(
+        enabled=True,
+        countries=["EG"],
+        page_size=10,
+        request_delay_seconds=0.0,
+    )
+    summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
+
+    assert summary.new_posts == 0
+    assert summary.filtered == 1
+    assert summary.completed is True
+    assert db.counts().pending == 0
+    assert db.get_source(SOURCE_KEY)["cursor"] == str(_utc_epoch(2026, 12, 21, 20, 5, 0))
+
+
+def test_prefilters_errored_or_truncated_sweep_does_not_advance_cursor(db):
+    # Case 1: page 0 has filtered item, page 1 fails with HTTP 403 -> cursor stays None
+    def fail_page_2(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        if "page[offset]=0" in url:
+            return _json_response(
+                {
+                    "data": [
+                        _job_item(f"us-{i}", company_id=None, country_code="US", posted_at="12/21/2026 22:10:00")
+                        for i in range(10)
+                    ]
+                }
+            )
+        return HttpResponse(status=403, headers={}, body=b"Forbidden")
+
+    cfg = WuzzufSourceConfig(
+        enabled=True,
+        countries=["EG"],
+        page_size=10,
+        max_new_per_run=50,
+        request_delay_seconds=0.0,
+    )
+    with pytest.raises(SourceError, match="403"):
+        fetch_wuzzuf(db, cfg, transport=fail_page_2, sleep=lambda _s: None)
+    assert db.get_source(SOURCE_KEY)["cursor"] is None
+
+    # Case 2: truncated by max_new_per_run after filtering -> cursor stays None
+    def mixed_pages(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        return _json_response(
+            {
+                "data": [
+                    _job_item("sa-skip", company_id=None, country_code="SA", posted_at="12/21/2026 22:20:00"),
+                    _job_item("eg-1", company_id=None, country_code="EG", posted_at="12/21/2026 22:19:00"),
+                    _job_item("eg-2", company_id=None, country_code="EG", posted_at="12/21/2026 22:18:00"),
+                ]
+            }
+        )
+
+    cfg_cap = WuzzufSourceConfig(
+        enabled=True,
+        countries=["EG"],
+        page_size=10,
+        max_new_per_run=1,
+        request_delay_seconds=0.0,
+    )
+    summary = fetch_wuzzuf(db, cfg_cap, transport=mixed_pages, sleep=lambda _s: None)
+    assert summary.new_posts == 1
+    assert summary.filtered == 1
+    assert summary.truncated is True
+    assert db.get_source(SOURCE_KEY)["cursor"] is None
+
+
+def test_prefilters_max_pages_truncation_does_not_advance_cursor(db):
+    calls = 0
+
+    def transport(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        nonlocal calls
+        calls += 1
+        offset = int(url.split("page[offset]=")[1].split("&")[0])
+        return _json_response(
+            {
+                "data": [
+                    _job_item(
+                        f"us-{offset + i}",
+                        company_id=None,
+                        country_code="US",
+                        posted_at="12/21/2026 22:30:00",
+                    )
+                    for i in range(10)
+                ]
+            }
+        )
+
+    cfg = WuzzufSourceConfig(
+        enabled=True,
+        countries=["EG"],
+        page_size=10,
+        max_new_per_run=100,
+        request_delay_seconds=0.0,
+    )
+    summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
+    assert calls == MAX_PAGES
+    assert summary.new_posts == 0
+    assert summary.filtered == MAX_PAGES * 10
+    assert summary.truncated is True
+    assert db.get_source(SOURCE_KEY)["cursor"] is None
+
+
+def test_extract_observed_and_get_wuzzuf_filter_options(db):
+    db.upsert_source(SOURCE_KEY, name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.save_external_post(
+        SOURCE_KEY,
+        "db-1",
+        "Stored job",
+        location="Maadi, Cairo, Egypt",
+        work_mode="hybrid",
+        career_level="Experienced",
+        work_type="Full Time",
+        categories="Accounting/Finance",
+    )
+    raw_items = [
+        _job_item(
+            "api-1",
+            country_code="AE",
+            city="Dubai",
+            workplace="remote",
+            career_level="Manager",
+            work_types=[{"name": "Contract"}],
+            work_roles=[{"name": "Engineering - Telecom/Technology"}],
+        )
+    ]
+
+    observed = extract_observed_wuzzuf_options(raw_items)
+    assert observed["countries"] == ["AE"]
+    assert observed["cities"] == ["Dubai"]
+    assert observed["work_modes"] == ["remote"]
+    assert observed["career_levels"] == ["Manager"]
+    assert observed["work_types"] == ["contract"]
+    assert observed["work_roles"] == ["Engineering - Telecom/Technology"]
+
+    gui_options = get_wuzzuf_filter_options(db=db, items=raw_items)
+    assert [o["value"] for o in gui_options["cities"]["options"]] == ["Cairo", "Dubai"]
+    assert [o["value"] for o in gui_options["work_roles"]["options"]] == [
+        "Accounting/Finance",
+        "Engineering - Telecom/Technology",
+    ]
+    assert "contract" in [o["value"] for o in gui_options["work_types"]["options"]]
+    assert "EG" in [o["value"] for o in gui_options["countries"]["options"]]
+    assert "AE" in [o["value"] for o in gui_options["countries"]["options"]]

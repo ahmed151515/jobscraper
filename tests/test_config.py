@@ -15,6 +15,7 @@ from jobscraper.config import (
     set_filter_mode,
     set_filter_prompt,
     validate_config,
+    wuzzuf_filter_options,
 )
 
 
@@ -331,11 +332,25 @@ def test_legacy_config_omitting_sources_loads_wuzzuf_defaults(app_paths):
     assert loaded.wuzzuf.max_new_per_run == 200
     assert loaded.wuzzuf.page_size == 25
     assert loaded.wuzzuf.request_delay_seconds == 1.0
+    assert loaded.wuzzuf.countries == []
+    assert loaded.wuzzuf.cities == []
+    assert loaded.wuzzuf.work_modes == []
+    assert loaded.wuzzuf.career_levels == []
+    assert loaded.wuzzuf.work_types == []
+    assert loaded.wuzzuf.work_roles == []
+    assert loaded.wuzzuf.max_experience_years is None
     assert loaded.to_dict()["sources"]["wuzzuf"] == {
         "enabled": False,
         "max_new_per_run": 200,
         "page_size": 25,
         "request_delay_seconds": 1.0,
+        "countries": [],
+        "cities": [],
+        "work_modes": [],
+        "career_levels": [],
+        "work_types": [],
+        "work_roles": [],
+        "max_experience_years": None,
     }
 
 
@@ -345,6 +360,13 @@ def test_sources_wuzzuf_round_trips(app_paths):
     config.wuzzuf.max_new_per_run = 100
     config.wuzzuf.page_size = 40
     config.wuzzuf.request_delay_seconds = 1.5
+    config.wuzzuf.countries = ["EG"]
+    config.wuzzuf.cities = ["Cairo", "Giza"]
+    config.wuzzuf.work_modes = ["hybrid", "remote"]
+    config.wuzzuf.career_levels = ["Entry Level", "Experienced"]
+    config.wuzzuf.work_types = ["full_time", "internship"]
+    config.wuzzuf.work_roles = ["IT/Software Development", "Accounting/Finance"]
+    config.wuzzuf.max_experience_years = 3
     save_config(app_paths, config)
 
     loaded = load_config(app_paths)
@@ -353,6 +375,39 @@ def test_sources_wuzzuf_round_trips(app_paths):
     assert loaded.wuzzuf.max_new_per_run == 100
     assert loaded.wuzzuf.page_size == 40
     assert loaded.wuzzuf.request_delay_seconds == 1.5
+    assert loaded.wuzzuf.countries == ["EG"]
+    assert loaded.wuzzuf.cities == ["Cairo", "Giza"]
+    assert loaded.wuzzuf.work_modes == ["hybrid", "remote"]
+    assert loaded.wuzzuf.career_levels == ["Entry Level", "Experienced"]
+    assert loaded.wuzzuf.work_types == ["full_time", "internship"]
+    assert loaded.wuzzuf.work_roles == ["IT/Software Development", "Accounting/Finance"]
+    assert loaded.wuzzuf.max_experience_years == 3
+
+
+def test_wuzzuf_max_experience_years_zero_is_valid(app_paths):
+    config = load_config(app_paths, create=True)
+    config.wuzzuf.max_experience_years = 0
+    save_config(app_paths, config)
+
+    loaded = load_config(app_paths)
+    assert loaded.wuzzuf.max_experience_years == 0
+
+
+def test_wuzzuf_prefilters_partial_config_defaults_missing_keys(app_paths):
+    config = load_config(app_paths, create=True)
+    raw = config.to_dict()
+    raw["sources"] = {"wuzzuf": {"enabled": True, "countries": ["EG"]}}
+    app_paths.config.write_text(json.dumps(raw), encoding="utf-8")
+
+    loaded = load_config(app_paths)
+    assert loaded.wuzzuf.enabled is True
+    assert loaded.wuzzuf.countries == ["EG"]
+    assert loaded.wuzzuf.cities == []
+    assert loaded.wuzzuf.work_modes == []
+    assert loaded.wuzzuf.career_levels == []
+    assert loaded.wuzzuf.work_types == []
+    assert loaded.wuzzuf.work_roles == []
+    assert loaded.wuzzuf.max_experience_years is None
 
 
 @pytest.mark.parametrize(
@@ -376,6 +431,25 @@ def test_sources_wuzzuf_round_trips(app_paths):
         {"wuzzuf": {"request_delay_seconds": -0.5}},
         {"wuzzuf": {"request_delay_seconds": True}},
         {"wuzzuf": {"request_delay_seconds": "slow"}},
+        {"wuzzuf": {"countries": "EG"}},
+        {"wuzzuf": {"countries": None}},
+        {"wuzzuf": {"countries": [123]}},
+        {"wuzzuf": {"cities": "Cairo"}},
+        {"wuzzuf": {"cities": [None]}},
+        {"wuzzuf": {"work_modes": "remote"}},
+        {"wuzzuf": {"work_modes": [True]}},
+        {"wuzzuf": {"work_modes": ["teleport"]}},
+        {"wuzzuf": {"career_levels": "Experienced"}},
+        {"wuzzuf": {"career_levels": [42]}},
+        {"wuzzuf": {"work_types": "full_time"}},
+        {"wuzzuf": {"work_types": [{}]}},
+        {"wuzzuf": {"work_roles": "IT/Software Development"}},
+        {"wuzzuf": {"work_roles": [1]}},
+        {"wuzzuf": {"max_experience_years": -1}},
+        {"wuzzuf": {"max_experience_years": True}},
+        {"wuzzuf": {"max_experience_years": False}},
+        {"wuzzuf": {"max_experience_years": 2.5}},
+        {"wuzzuf": {"max_experience_years": "3"}},
     ],
 )
 def test_invalid_sources_rejected_without_overwriting_config(app_paths, bad_sources):
@@ -389,6 +463,100 @@ def test_invalid_sources_rejected_without_overwriting_config(app_paths, bad_sour
         validate_config(parsed)
 
     assert app_paths.config.read_text(encoding="utf-8") == original_text
+
+
+def test_load_config_invalid_prefilters_keeps_last_valid_file(app_paths):
+    valid = load_config(app_paths, create=True)
+    valid.wuzzuf.countries = ["EG"]
+    save_config(app_paths, valid)
+    original = valid.to_dict()
+
+    # Attempting to save invalid config fails before touching disk.
+    bad = Config.from_dict(original)
+    bad.wuzzuf.max_experience_years = -2
+    with pytest.raises(ConfigError):
+        save_config(app_paths, bad)
+
+    assert json.loads(app_paths.config.read_text(encoding="utf-8")) == original
+
+    # Non-list countries in validate_config also fails directly.
+    bad_type = Config.from_dict(original)
+    bad_type.wuzzuf.countries = "EG"  # type: ignore[assignment]
+    with pytest.raises(ConfigError):
+        validate_config(bad_type)
+
+    assert json.loads(app_paths.config.read_text(encoding="utf-8")) == original
+
+
+def test_wuzzuf_filter_options_exposes_canonical_dimensions_and_merges_observed():
+    base = wuzzuf_filter_options()
+    assert set(base.keys()) == {
+        "countries",
+        "cities",
+        "work_modes",
+        "career_levels",
+        "work_types",
+        "work_roles",
+        "max_experience_years",
+    }
+
+    assert base["work_modes"]["type"] == "multi_select"
+    assert base["work_modes"]["allow_custom"] is False
+    assert [o["value"] for o in base["work_modes"]["options"]] == [
+        "on_site",
+        "hybrid",
+        "remote",
+    ]
+
+    work_type_values = [o["value"] for o in base["work_types"]["options"]]
+    for expected in ("full_time", "part_time", "internship", "freelance"):
+        assert expected in work_type_values
+
+    career_level_values = [o["value"] for o in base["career_levels"]["options"]]
+    for expected in ("Student", "Entry Level", "Experienced", "Manager"):
+        assert expected in career_level_values
+
+    country_values = [o["value"] for o in base["countries"]["options"]]
+    assert "EG" in country_values
+
+    assert base["max_experience_years"]["type"] == "integer"
+    assert base["max_experience_years"]["min"] == 0
+
+    merged = wuzzuf_filter_options(
+        observed={
+            "countries": ["eg", "NL"],
+            "cities": ["Alexandria", "Cairo"],
+            "work_modes": ["remote", "unknown_mode"],
+            "work_types": ["Full Time", "Contract"],
+            "work_roles": ["IT/Software Development", "Accounting/Finance"],
+            "career_levels": ["Experienced", "Director"],
+        }
+    )
+    # Canonical EG not duplicated; NL added
+    merged_countries = [o["value"] for o in merged["countries"]["options"]]
+    assert merged_countries.count("EG") == 1
+    assert "NL" in merged_countries
+    # work_modes closed set ignores unknown custom value
+    assert [o["value"] for o in merged["work_modes"]["options"]] == [
+        "on_site",
+        "hybrid",
+        "remote",
+    ]
+    # Observed cities & work_roles surfaced cleanly
+    assert [o["value"] for o in merged["cities"]["options"]] == [
+        "Alexandria",
+        "Cairo",
+    ]
+    assert [o["value"] for o in merged["work_roles"]["options"]] == [
+        "Accounting/Finance",
+        "IT/Software Development",
+    ]
+    # Canonical Full Time not duplicated; Contract added
+    merged_types = [o["value"] for o in merged["work_types"]["options"]]
+    assert merged_types.count("full_time") == 1
+    assert "Contract" not in merged_types
+    assert "contract" in merged_types
+    assert "Director" in [o["value"] for o in merged["career_levels"]["options"]]
 
 
 @pytest.mark.parametrize("bad_delay", [float("nan"), float("inf"), float("-inf"), -1.0])

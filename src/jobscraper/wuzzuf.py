@@ -13,10 +13,10 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from html.parser import HTMLParser
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .config import WuzzufSourceConfig
+from .config import WuzzufSourceConfig, wuzzuf_filter_options
 from .db import Database, utc_now
 from .errors import SourceError
 
@@ -62,6 +62,7 @@ class HttpResponse:
 class WuzzufFetchSummary:
     new_posts: int = 0
     skipped_seen: int = 0
+    filtered: int = 0
     fetched: int = 0
     completed: bool = False
     truncated: bool = False
@@ -70,6 +71,7 @@ class WuzzufFetchSummary:
         return {
             "new": self.new_posts,
             "skipped_seen": self.skipped_seen,
+            "filtered": self.filtered,
             "fetched": self.fetched,
             "completed": self.completed,
             "truncated": self.truncated,
@@ -334,6 +336,173 @@ def _normalize_work_mode(value: Any) -> str | None:
     return re.sub(r"[\s-]+", "_", text.lower())
 
 
+def _extract_names_list(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    names: list[str] = []
+    for item in items:
+        text = _pick_text(item)
+        if text and text not in names:
+            names.append(text)
+    return names
+
+
+def _extract_country_code(location: Any) -> str | None:
+    if not isinstance(location, dict):
+        return None
+    country = location.get("country")
+    if isinstance(country, dict):
+        code = country.get("code")
+        if isinstance(code, str) and code.strip():
+            return code.strip().upper()
+    return None
+
+
+def _extract_city(location: Any) -> str | None:
+    if not isinstance(location, dict):
+        return None
+    return _pick_text(location.get("city"))
+
+
+def _extract_min_experience(value: Any) -> float | None:
+    if not isinstance(value, dict):
+        return None
+    low = value.get("min")
+    if isinstance(low, (int, float)) and not isinstance(low, bool):
+        return float(low)
+    return None
+
+
+def matches_wuzzuf_prefilters(
+    attributes: dict[str, Any], config: WuzzufSourceConfig
+) -> bool:
+    """Return True if a raw Wuzzuf job ``attributes`` dict passes pre-filters.
+
+    Empty lists and ``max_experience_years = None`` impose no restriction.
+    Configured dimensions combine with AND; entries within a list combine with OR.
+    """
+    allowed_countries = {c.strip().upper() for c in config.countries if c.strip()}
+    if allowed_countries:
+        code = _extract_country_code(attributes.get("location"))
+        if not code or code not in allowed_countries:
+            return False
+
+    allowed_cities = {c.strip().casefold() for c in config.cities if c.strip()}
+    if allowed_cities:
+        city = _extract_city(attributes.get("location"))
+        if not city or city.casefold() not in allowed_cities:
+            return False
+
+    allowed_modes = {
+        norm
+        for m in config.work_modes
+        if (norm := _normalize_work_mode(m)) is not None
+    }
+    if allowed_modes:
+        mode = _normalize_work_mode(attributes.get("workplaceArrangement"))
+        if not mode or mode not in allowed_modes:
+            return False
+
+    allowed_levels = {
+        lv.strip().casefold() for lv in config.career_levels if lv.strip()
+    }
+    if allowed_levels:
+        level = _pick_text(attributes.get("careerLevel"))
+        if not level or level.casefold() not in allowed_levels:
+            return False
+
+    allowed_types = {
+        norm
+        for t in config.work_types
+        if (norm := _normalize_work_mode(t)) is not None
+    }
+    if allowed_types:
+        job_types = {
+            norm
+            for name in _extract_names_list(attributes.get("workTypes"))
+            if (norm := _normalize_work_mode(name)) is not None
+        }
+        if not (job_types & allowed_types):
+            return False
+
+    allowed_roles = {r.strip().casefold() for r in config.work_roles if r.strip()}
+    if allowed_roles:
+        job_roles = {
+            name.casefold()
+            for name in _extract_names_list(attributes.get("workRoles"))
+        }
+        if not (job_roles & allowed_roles):
+            return False
+
+    if config.max_experience_years is not None:
+        exp_min = _extract_min_experience(attributes.get("workExperienceYears"))
+        if exp_min is not None and exp_min > config.max_experience_years:
+            return False
+
+    return True
+
+
+def extract_observed_wuzzuf_options(
+    items: Iterable[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Collect distinct observed filter values from raw Wuzzuf job API items."""
+    countries: dict[str, str] = {}
+    cities: dict[str, str] = {}
+    work_modes: dict[str, str] = {}
+    career_levels: dict[str, str] = {}
+    work_types: dict[str, str] = {}
+    work_roles: dict[str, str] = {}
+
+    def _add(bucket: dict[str, str], value: str | None) -> None:
+        if value:
+            cleaned = value.strip()
+            if cleaned:
+                bucket.setdefault(cleaned.casefold(), cleaned)
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        attrs = item.get("attributes")
+        if not isinstance(attrs, dict):
+            continue
+        location = attrs.get("location")
+        _add(countries, _extract_country_code(location))
+        _add(cities, _extract_city(location))
+        _add(work_modes, _normalize_work_mode(attrs.get("workplaceArrangement")))
+        _add(career_levels, _pick_text(attrs.get("careerLevel")))
+        for name in _extract_names_list(attrs.get("workTypes")):
+            _add(work_types, _normalize_work_mode(name))
+        for name in _extract_names_list(attrs.get("workRoles")):
+            _add(work_roles, name)
+
+    return {
+        "countries": sorted(countries.values(), key=str.casefold),
+        "cities": sorted(cities.values(), key=str.casefold),
+        "work_modes": sorted(work_modes.values(), key=str.casefold),
+        "career_levels": sorted(career_levels.values(), key=str.casefold),
+        "work_types": sorted(work_types.values(), key=str.casefold),
+        "work_roles": sorted(work_roles.values(), key=str.casefold),
+    }
+
+
+def get_wuzzuf_filter_options(
+    db: Database | None = None,
+    *,
+    items: Iterable[dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Return GUI-ready Wuzzuf filter metadata enriched with observed values."""
+    combined: dict[str, list[str]] = {}
+    sources: list[dict[str, list[str]]] = []
+    if db is not None:
+        sources.append(db.observed_source_values(SOURCE_KEY))
+    if items is not None:
+        sources.append(extract_observed_wuzzuf_options(items))
+    for source_dict in sources:
+        for key, values in source_dict.items():
+            combined.setdefault(key, []).extend(values)
+    return wuzzuf_filter_options(observed=combined)
+
+
 def _format_experience(value: Any) -> str | None:
     if not isinstance(value, dict):
         return _pick_text(value)
@@ -484,7 +653,13 @@ def fetch_wuzzuf(
     transport: HttpTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> WuzzufFetchSummary:
-    """Fetch active newest-first Wuzzuf jobs incrementally into ``db``."""
+    """Fetch active newest-first Wuzzuf jobs incrementally into ``db``.
+
+    Configured pre-filters run on unseen active listings before company lookups,
+    DB insertion, and Classification. To re-scan recent listings after editing
+    pre-filters, clear the watermark cursor:
+    ``UPDATE sources SET cursor = NULL WHERE source_key = 'wuzzuf';``.
+    """
     http_get = transport or _default_http_get
     db.upsert_source(SOURCE_KEY, name=SOURCE_NAME, kind=SOURCE_KIND)
     source = db.get_source(SOURCE_KEY) or {}
@@ -504,6 +679,7 @@ def fetch_wuzzuf(
     fetched = 0
     new_posts = 0
     skipped_seen = 0
+    filtered = 0
     newest_posted_at: int | None = None
     completed = False
     truncated = False
@@ -557,6 +733,9 @@ def fetch_wuzzuf(
                 if new_posts >= max_new:
                     truncated = True
                     break
+                if not matches_wuzzuf_prefilters(attrs, config):
+                    filtered += 1
+                    continue
 
                 hide_company = bool(attrs.get("hideCompany", False))
                 company = _resolve_company(
@@ -666,6 +845,7 @@ def fetch_wuzzuf(
     return WuzzufFetchSummary(
         new_posts=new_posts,
         skipped_seen=skipped_seen,
+        filtered=filtered,
         fetched=fetched,
         completed=completed,
         truncated=truncated,
