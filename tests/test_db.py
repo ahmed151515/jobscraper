@@ -373,6 +373,54 @@ def test_finish_fetch_run_supports_optional_per_source_fields(db):
     assert latest_2["sources_json"] is None
 
 
+def test_observed_source_values_returns_distinct_values_scoped_to_source(db):
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.upsert_source("other", name="Other", kind="other", enabled=True)
+    db.save_external_post(
+        "wuzzuf",
+        "w1",
+        "Job 1",
+        location="Maadi, Cairo, Egypt",
+        work_mode="hybrid",
+        career_level="Experienced",
+        work_type="Full Time, Part Time",
+        categories="IT/Software Development, Engineering - Telecom/Technology",
+    )
+    db.save_external_post(
+        "wuzzuf",
+        "w2",
+        "Job 2",
+        location="Alexandria, Egypt",
+        work_mode="remote",
+        career_level="Entry Level",
+        work_type="Full Time",
+        categories="Accounting/Finance, IT/Software Development",
+    )
+    db.save_external_post(
+        "other",
+        "o1",
+        "Other source job",
+        location="Riyadh, Saudi Arabia",
+        work_mode="on_site",
+        career_level="Manager",
+        work_type="Freelance",
+        categories="Sales/Retail",
+    )
+
+    observed = db.observed_source_values("wuzzuf")
+    assert observed == {
+        "cities": ["Alexandria", "Cairo"],
+        "work_modes": ["hybrid", "remote"],
+        "career_levels": ["Entry Level", "Experienced"],
+        "work_types": ["Full Time", "Part Time"],
+        "work_roles": [
+            "Accounting/Finance",
+            "Engineering - Telecom/Technology",
+            "IT/Software Development",
+        ],
+    }
+
+
 _METADATA_COLUMNS = (
     "title",
     "company",

@@ -532,6 +532,56 @@ class Database:
             )
             return created
 
+    def observed_source_values(self, source_key: str) -> dict[str, list[str]]:
+        """Return distinct observed filter-dimension values stored for a Source."""
+        cities: dict[str, str] = {}
+        work_modes: dict[str, str] = {}
+        career_levels: dict[str, str] = {}
+        work_types: dict[str, str] = {}
+        work_roles: dict[str, str] = {}
+
+        def _add(bucket: dict[str, str], value: str | None) -> None:
+            if not value:
+                return
+            cleaned = value.strip()
+            if cleaned:
+                bucket.setdefault(cleaned.casefold(), cleaned)
+
+        with self.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT p.location, p.work_mode, p.career_level,
+                                p.work_type, p.categories
+                FROM posts p
+                JOIN post_sources ps ON ps.post_hash = p.hash
+                WHERE ps.source_key = ?
+                """,
+                (source_key,),
+            ).fetchall()
+
+        for row in rows:
+            location = row["location"]
+            if location:
+                parts = [p.strip() for p in str(location).split(",") if p.strip()]
+                if len(parts) >= 2:
+                    _add(cities, parts[-2])
+            _add(work_modes, row["work_mode"])
+            _add(career_levels, row["career_level"])
+            if row["work_type"]:
+                for part in str(row["work_type"]).split(","):
+                    _add(work_types, part)
+            if row["categories"]:
+                for part in str(row["categories"]).split(","):
+                    _add(work_roles, part)
+
+        return {
+            "cities": sorted(cities.values(), key=str.casefold),
+            "work_modes": sorted(work_modes.values(), key=str.casefold),
+            "career_levels": sorted(career_levels.values(), key=str.casefold),
+            "work_types": sorted(work_types.values(), key=str.casefold),
+            "work_roles": sorted(work_roles.values(), key=str.casefold),
+        }
+
     # Runs --------------------------------------------------------------
 
     def start_fetch_run(self) -> int:
