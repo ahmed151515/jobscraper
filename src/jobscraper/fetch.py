@@ -228,6 +228,7 @@ def _run_sources(
                     )
                 new_count = int(getattr(summary, "new_posts", 0))
                 skipped_seen = int(getattr(summary, "skipped_seen", 0))
+                filtered_out = int(getattr(summary, "filtered_out", 0))
                 fetched_count = int(getattr(summary, "fetched", 0))
                 result.new_posts += new_count
                 result.sources_ok += 1
@@ -237,17 +238,10 @@ def _run_sources(
                     else {
                         "new": new_count,
                         "skipped_seen": skipped_seen,
+                        "filtered_out": filtered_out,
                         "fetched": fetched_count,
                     }
                 )
-                if "filtered_out" not in entry:
-                    filtered_out = entry.get("filtered")
-                    if filtered_out is None and hasattr(summary, "filtered_out"):
-                        filtered_out = getattr(summary, "filtered_out")
-                    if filtered_out is None and hasattr(summary, "filtered"):
-                        filtered_out = getattr(summary, "filtered")
-                    if filtered_out is not None:
-                        entry["filtered_out"] = int(filtered_out)
                 entry["ok"] = True
                 result.sources["wuzzuf"] = entry
 

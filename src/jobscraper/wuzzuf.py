@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-import calendar
 import gzip
 import html
 import json
-import re
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
-from .config import WuzzufSourceConfig, wuzzuf_filter_options
+from .config import (
+    WuzzufSourceConfig,
+    normalize_wuzzuf_mode_token,
+    wuzzuf_filter_options,
+)
 from .db import Database, utc_now
 from .errors import SourceError
 
@@ -62,7 +64,7 @@ class HttpResponse:
 class WuzzufFetchSummary:
     new_posts: int = 0
     skipped_seen: int = 0
-    filtered: int = 0
+    filtered_out: int = 0
     fetched: int = 0
     completed: bool = False
     truncated: bool = False
@@ -71,7 +73,7 @@ class WuzzufFetchSummary:
         return {
             "new": self.new_posts,
             "skipped_seen": self.skipped_seen,
-            "filtered": self.filtered,
+            "filtered_out": self.filtered_out,
             "fetched": self.fetched,
             "completed": self.completed,
             "truncated": self.truncated,
@@ -80,52 +82,7 @@ class WuzzufFetchSummary:
 
 HttpTransport = Callable[[str, dict[str, str], float], HttpResponse]
 
-
-def _last_weekday_of_month(year: int, month: int, weekday: int) -> int:
-    last_day = calendar.monthrange(year, month)[1]
-    last_weekday = datetime(year, month, last_day).weekday()
-    return last_day - ((last_weekday - weekday) % 7)
-
-
-class _EgyptFallbackTZ(tzinfo):
-    """Fallback for Egypt (Africa/Cairo) when IANA tzdata is absent.
-
-    Follows Egypt Law 24 of 2023 (UTC+2 winter, UTC+3 from last Friday of April
-    00:00 EET until last Thursday of October 24:00 EEST).
-    """
-
-    def _is_dst(self, dt: datetime | None) -> bool:
-        if dt is None or dt.year < 2023:
-            return False
-        start_day = _last_weekday_of_month(dt.year, 4, calendar.FRIDAY)
-        end_day = _last_weekday_of_month(dt.year, 10, calendar.THURSDAY)
-        key = (dt.month, dt.day, dt.hour)
-        start = (4, start_day, 0)
-        end = (10, end_day, 23)
-        if key < start or key > end:
-            return False
-        if key == end:
-            return dt.fold == 0
-        return True
-
-    def utcoffset(self, dt: datetime | None) -> timedelta:
-        return timedelta(hours=3 if self._is_dst(dt) else 2)
-
-    def dst(self, dt: datetime | None) -> timedelta:
-        return timedelta(hours=1 if self._is_dst(dt) else 0)
-
-    def tzname(self, dt: datetime | None) -> str:
-        return "EEST" if self._is_dst(dt) else "EET"
-
-
-def _cairo_tz() -> tzinfo:
-    try:
-        return ZoneInfo("Africa/Cairo")
-    except ZoneInfoNotFoundError:
-        return _EgyptFallbackTZ()
-
-
-_CAIRO_TZ = _cairo_tz()
+_CAIRO_TZ = ZoneInfo("Africa/Cairo")
 
 
 def parse_cairo_timestamp(value: Any) -> int | None:
@@ -300,10 +257,17 @@ def _pick_text(value: Any) -> str | None:
         cleaned = value.strip()
         return cleaned or None
     if isinstance(value, dict):
-        for key in ("name", "en", "label", "slug", "key"):
+        for key in ("name", "en", "displayedName", "label", "slug", "key"):
             candidate = value.get(key)
             if isinstance(candidate, str) and candidate.strip():
                 return candidate.strip()
+        translations = value.get("translations")
+        if isinstance(translations, dict):
+            displayed_name = translations.get("displayed_name")
+            if isinstance(displayed_name, dict):
+                en_value = displayed_name.get("en")
+                if isinstance(en_value, str) and en_value.strip():
+                    return en_value.strip()
     return None
 
 
@@ -329,11 +293,19 @@ def _format_location(location: Any) -> str | None:
     return ", ".join(parts) if parts else None
 
 
-def _normalize_work_mode(value: Any) -> str | None:
-    text = _pick_text(value)
+def _extract_work_mode(value: Any) -> str | None:
+    text: str | None = None
+    if isinstance(value, dict):
+        translations = value.get("translations")
+        if isinstance(translations, dict):
+            displayed_name = translations.get("displayed_name")
+            if isinstance(displayed_name, dict):
+                en_value = displayed_name.get("en")
+                if isinstance(en_value, str) and en_value.strip():
+                    text = en_value.strip()
     if not text:
-        return None
-    return re.sub(r"[\s-]+", "_", text.lower())
+        text = _pick_text(value)
+    return normalize_wuzzuf_mode_token(text) if text else None
 
 
 def _extract_names_list(items: Any) -> list[str]:
@@ -396,10 +368,10 @@ def matches_wuzzuf_prefilters(
     allowed_modes = {
         norm
         for m in config.work_modes
-        if (norm := _normalize_work_mode(m)) is not None
+        if (norm := normalize_wuzzuf_mode_token(m))
     }
     if allowed_modes:
-        mode = _normalize_work_mode(attributes.get("workplaceArrangement"))
+        mode = _extract_work_mode(attributes.get("workplaceArrangement"))
         if not mode or mode not in allowed_modes:
             return False
 
@@ -414,13 +386,13 @@ def matches_wuzzuf_prefilters(
     allowed_types = {
         norm
         for t in config.work_types
-        if (norm := _normalize_work_mode(t)) is not None
+        if (norm := normalize_wuzzuf_mode_token(t))
     }
     if allowed_types:
         job_types = {
             norm
             for name in _extract_names_list(attributes.get("workTypes"))
-            if (norm := _normalize_work_mode(name)) is not None
+            if (norm := normalize_wuzzuf_mode_token(name))
         }
         if not (job_types & allowed_types):
             return False
@@ -468,10 +440,10 @@ def extract_observed_wuzzuf_options(
         location = attrs.get("location")
         _add(countries, _extract_country_code(location))
         _add(cities, _extract_city(location))
-        _add(work_modes, _normalize_work_mode(attrs.get("workplaceArrangement")))
+        _add(work_modes, _extract_work_mode(attrs.get("workplaceArrangement")))
         _add(career_levels, _pick_text(attrs.get("careerLevel")))
         for name in _extract_names_list(attrs.get("workTypes")):
-            _add(work_types, _normalize_work_mode(name))
+            _add(work_types, normalize_wuzzuf_mode_token(name))
         for name in _extract_names_list(attrs.get("workRoles")):
             _add(work_roles, name)
 
@@ -679,7 +651,7 @@ def fetch_wuzzuf(
     fetched = 0
     new_posts = 0
     skipped_seen = 0
-    filtered = 0
+    filtered_out = 0
     newest_posted_at: int | None = None
     completed = False
     truncated = False
@@ -734,7 +706,7 @@ def fetch_wuzzuf(
                     truncated = True
                     break
                 if not matches_wuzzuf_prefilters(attrs, config):
-                    filtered += 1
+                    filtered_out += 1
                     continue
 
                 hide_company = bool(attrs.get("hideCompany", False))
@@ -748,7 +720,7 @@ def fetch_wuzzuf(
                 )
                 title = _pick_text(attrs.get("title"))
                 location = _format_location(attrs.get("location"))
-                work_mode = _normalize_work_mode(attrs.get("workplaceArrangement"))
+                work_mode = _extract_work_mode(attrs.get("workplaceArrangement"))
                 career_level = _pick_text(attrs.get("careerLevel"))
                 experience = _format_experience(attrs.get("workExperienceYears"))
                 work_type = _join_names(attrs.get("workTypes"))
@@ -845,7 +817,7 @@ def fetch_wuzzuf(
     return WuzzufFetchSummary(
         new_posts=new_posts,
         skipped_seen=skipped_seen,
-        filtered=filtered,
+        filtered_out=filtered_out,
         fetched=fetched,
         completed=completed,
         truncated=truncated,

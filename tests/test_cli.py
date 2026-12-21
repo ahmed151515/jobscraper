@@ -939,13 +939,21 @@ def test_status_shows_external_sources_alongside_channels(
 ):
     import json
 
-    from jobscraper.models import ChannelInfo
+    from jobscraper.models import ChannelInfo, FetchedItem
 
     config.wuzzuf.enabled = True
     save_config(app_paths, config)
     db.sync_channels([ChannelInfo("a@newsletter", "Egypt Jobs")])
     db.set_channel_enabled("a@newsletter", True)
-    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.save_page(
+        "a@newsletter",
+        [
+            FetchedItem("a@newsletter", 1, "WA job 1", True),
+            FetchedItem("a@newsletter", 2, "WA job 2", True),
+        ],
+    )
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=False)
+    db.save_external_post("wuzzuf", "wz-1", "Wuzzuf job 1")
     db.update_source_state("wuzzuf", last_fetched_at=1_700_000_000, last_error="HTTP 429")
     run_id = db.start_fetch_run()
     db.finish_fetch_run(
@@ -975,12 +983,15 @@ def test_status_shows_external_sources_alongside_channels(
     out = capsys.readouterr().out
 
     assert code == 0
-    assert "Sources: 1 ok, 1 failed" in out
+    assert "  Fetch sources: 1 ok, 1 failed" in out
     assert "wuzzuf: HTTP 429" in out
     assert "Channels:" in out
     assert "Egypt Jobs" in out
-    assert "Sources:" in out
+    assert "; 2 posts" in out
+    assert "\nExternal Sources:\n" in out
+    assert "\nSources:\n" not in out
     assert "Wuzzuf (wuzzuf) enabled" in out
+    assert "; 1 post" in out
     assert "error: HTTP 429" in out
 
 

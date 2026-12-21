@@ -100,6 +100,7 @@ AI_BACKENDS: dict[str, str] = {
     "opencode": "best-effort, no Windows OS sandbox",
     "agy": "best-effort",
 }
+EXTERNAL_SOURCES: dict[str, str] = {"wuzzuf": "Wuzzuf"}
 CLI_AI_BACKENDS: tuple[str, ...] = tuple(
     name for name in AI_BACKENDS if name != "api"
 )
@@ -134,7 +135,7 @@ class WuzzufSourceConfig:
     max_experience_years: int | None = None
 
 
-def _normalize_wuzzuf_mode_token(value: str) -> str:
+def normalize_wuzzuf_mode_token(value: str) -> str:
     return re.sub(r"[\s-]+", "_", value.strip().lower())
 
 
@@ -210,8 +211,8 @@ def wuzzuf_filter_options(
             "options": _merge_filter_options(
                 WUZZUF_WORK_MODES,
                 obs.get("work_modes"),
-                normalize_value=_normalize_wuzzuf_mode_token,
-                key_fn=_normalize_wuzzuf_mode_token,
+                normalize_value=normalize_wuzzuf_mode_token,
+                key_fn=normalize_wuzzuf_mode_token,
                 allow_custom=False,
             ),
         },
@@ -234,8 +235,8 @@ def wuzzuf_filter_options(
             "options": _merge_filter_options(
                 WUZZUF_WORK_TYPES,
                 obs.get("work_types"),
-                normalize_value=_normalize_wuzzuf_mode_token,
-                key_fn=_normalize_wuzzuf_mode_token,
+                normalize_value=normalize_wuzzuf_mode_token,
+                key_fn=normalize_wuzzuf_mode_token,
                 allow_custom=True,
             ),
         },
@@ -627,7 +628,7 @@ def validate_config(config: Config, *, require_filter: bool = False) -> None:
     for field_name in _WUZZUF_LIST_FILTER_FIELDS:
         _validate_wuzzuf_str_list(getattr(config.wuzzuf, field_name), field_name)
     for mode in config.wuzzuf.work_modes:
-        if _normalize_wuzzuf_mode_token(mode) not in _WUZZUF_WORK_MODE_VALUES:
+        if normalize_wuzzuf_mode_token(mode) not in _WUZZUF_WORK_MODE_VALUES:
             allowed = ", ".join(sorted(_WUZZUF_WORK_MODE_VALUES))
             raise ConfigError(
                 f"invalid sources.wuzzuf.work_modes value `{mode}`; expected one of: {allowed}"

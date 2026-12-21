@@ -610,28 +610,20 @@ def test_run_fetch_lock_overlap_skips_whatsapp_and_wuzzuf(
 def test_run_fetch_forwards_filtered_out_count_from_summary(
     app_paths, config, db
 ):
-    class FilteredSummary:
-        new_posts = 2
-        skipped_seen = 3
-        filtered_out = 5
-        fetched = 10
-
-        def as_dict(self):
-            return {
-                "new": self.new_posts,
-                "skipped_seen": self.skipped_seen,
-                "filtered_out": self.filtered_out,
-                "fetched": self.fetched,
-            }
+    summary = WuzzufFetchSummary(
+        new_posts=2, skipped_seen=3, filtered_out=5, fetched=10, completed=True
+    )
 
     result = run_fetch(
         app_paths,
         config,
         db,
         source="wuzzuf",
-        wuzzuf_runner=lambda _db, _cfg: FilteredSummary(),
+        wuzzuf_runner=lambda _db, _cfg: summary,
     )
 
     assert result.sources["wuzzuf"]["filtered_out"] == 5
+    assert "filtered" not in result.sources["wuzzuf"]
     parsed = json.loads(db.latest_fetch_run()["sources_json"])
     assert parsed["wuzzuf"]["filtered_out"] == 5
+    assert "filtered" not in parsed["wuzzuf"]

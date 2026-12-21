@@ -23,6 +23,7 @@ from . import __version__
 from .ai import AIFatalError
 from .config import (
     AI_BACKENDS,
+    EXTERNAL_SOURCES,
     Config,
     ConfigError,
     _atomic_write_json,
@@ -49,7 +50,6 @@ from .status import _when, render_status
 
 EXIT_OK = 0
 EXIT_ERROR = 1
-EXTERNAL_SOURCES: dict[str, str] = {"wuzzuf": "Wuzzuf"}
 
 
 class CliError(RuntimeError):
@@ -362,49 +362,6 @@ def cmd_channels(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _observed_source_values(
-    db: Database, source_key: str, limit: int = 20
-) -> tuple[list[str], list[str]]:
-    roles: set[str] = set()
-    levels: set[str] = set()
-    with db.connection() as connection:
-        columns = {
-            str(row[1])
-            for row in connection.execute("PRAGMA table_info(posts)").fetchall()
-        }
-        if "categories" not in columns and "career_level" not in columns:
-            return [], []
-        rows = connection.execute(
-            """
-            SELECT DISTINCT p.categories, p.career_level
-            FROM posts p
-            JOIN post_sources ps ON ps.post_hash = p.hash
-            WHERE ps.source_key = ?
-              AND (
-                (p.categories IS NOT NULL AND TRIM(p.categories) != '')
-                OR (p.career_level IS NOT NULL AND TRIM(p.career_level) != '')
-              )
-            """,
-            (source_key,),
-        ).fetchall()
-    for row in rows:
-        raw_roles = row["categories"]
-        if raw_roles:
-            for part in str(raw_roles).split(","):
-                cleaned = part.strip()
-                if cleaned:
-                    roles.add(cleaned)
-        raw_level = row["career_level"]
-        if raw_level:
-            cleaned = str(raw_level).strip()
-            if cleaned:
-                levels.add(cleaned)
-    return (
-        sorted(roles, key=str.casefold)[:limit],
-        sorted(levels, key=str.casefold)[:limit],
-    )
-
-
 def _set_external_source_enabled(
     paths: AppPaths, source_key: str, enabled: bool
 ) -> Config:
@@ -463,6 +420,8 @@ def cmd_sources(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     db = _db(paths)
+    # ADR-0007: config.json is authoritative for external Source `enabled`
+    # state; `sources.enabled` in schema v2 is non-authoritative metadata.
     db_sources = {str(row["source_key"]): row for row in db.list_sources()}
     entries: list[tuple[str, str, bool, dict | None]] = [
         (
@@ -480,7 +439,9 @@ def cmd_sources(args: argparse.Namespace) -> int:
     for key, name, enabled, row in entries:
         print("  " + _source_line(key, name, enabled, row))
 
-    roles, levels = _observed_source_values(db, "wuzzuf")
+    observed = db.observed_source_values("wuzzuf")
+    roles = observed["work_roles"][:20]
+    levels = observed["career_levels"][:20]
     if roles or levels:
         print("")
         print("Observed Wuzzuf values (for optional filters in config.json):")

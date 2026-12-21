@@ -21,6 +21,25 @@ from jobscraper.wuzzuf import (
 )
 
 
+def _workplace_payload(workplace: str) -> dict | str:
+    """Build the live Wuzzuf API workplaceArrangement object shape."""
+    known = {
+        "on_site": ("On-site", "في المقر", "a/On-Site-Jobs-in-Egypt"),
+        "hybrid": ("Hybrid", "هجين", "a/Hybrid-Jobs-in-Egypt"),
+        "remote": ("Remote", "عن بُعد", "a/Remote-Jobs-in-Egypt"),
+    }
+    key = workplace.strip().lower().replace("-", "_").replace(" ", "_")
+    if key in known:
+        displayed, arabic, browse_page = known[key]
+        return {
+            "id": {"on_site": 1, "hybrid": 2, "remote": 3}[key],
+            "displayedName": displayed,
+            "translations": {"displayed_name": {"ar": arabic, "en": key}},
+            "browsePage": browse_page,
+        }
+    return {"displayedName": workplace}
+
+
 def _job_item(
     job_id: str,
     *,
@@ -76,7 +95,7 @@ def _job_item(
                 "city": {"name": city},
                 "area": {"name": area},
             },
-            "workplaceArrangement": {"name": workplace},
+            "workplaceArrangement": _workplace_payload(workplace),
             "careerLevel": {"name": career_level},
             "workExperienceYears": {"min": exp_min, "max": exp_max},
             "workTypes": work_types
@@ -497,8 +516,10 @@ def test_prefilters_empty_allow_all_tech_and_nontech(db):
     cfg = WuzzufSourceConfig(enabled=True, request_delay_seconds=0.0)
     summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
     assert summary.new_posts == 2
-    assert summary.filtered == 0
-    assert summary.as_dict()["filtered"] == 0
+    assert summary.filtered_out == 0
+    summary_dict = summary.as_dict()
+    assert summary_dict["filtered_out"] == 0
+    assert "filtered" not in summary_dict
     assert db.existing_external_ids(SOURCE_KEY) == {"eg-tech", "sa-sales"}
 
 
@@ -636,7 +657,7 @@ def test_prefilters_drop_before_company_lookup_and_db_insert_and_advance_cursor(
     summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
 
     assert summary.new_posts == 1
-    assert summary.filtered == 2
+    assert summary.filtered_out == 2
     assert summary.fetched == 3
     assert summary.completed is True
     assert summary.truncated is False
@@ -676,7 +697,7 @@ def test_prefilters_all_filtered_page_still_advances_cursor_on_clean_sweep(db):
     summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
 
     assert summary.new_posts == 0
-    assert summary.filtered == 1
+    assert summary.filtered_out == 1
     assert summary.completed is True
     assert db.counts().pending == 0
     assert db.get_source(SOURCE_KEY)["cursor"] == str(_utc_epoch(2026, 12, 21, 20, 5, 0))
@@ -728,7 +749,7 @@ def test_prefilters_errored_or_truncated_sweep_does_not_advance_cursor(db):
     )
     summary = fetch_wuzzuf(db, cfg_cap, transport=mixed_pages, sleep=lambda _s: None)
     assert summary.new_posts == 1
-    assert summary.filtered == 1
+    assert summary.filtered_out == 1
     assert summary.truncated is True
     assert db.get_source(SOURCE_KEY)["cursor"] is None
 
@@ -764,7 +785,7 @@ def test_prefilters_max_pages_truncation_does_not_advance_cursor(db):
     summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
     assert calls == MAX_PAGES
     assert summary.new_posts == 0
-    assert summary.filtered == MAX_PAGES * 10
+    assert summary.filtered_out == MAX_PAGES * 10
     assert summary.truncated is True
     assert db.get_source(SOURCE_KEY)["cursor"] is None
 
@@ -810,3 +831,54 @@ def test_extract_observed_and_get_wuzzuf_filter_options(db):
     assert "contract" in [o["value"] for o in gui_options["work_types"]["options"]]
     assert "EG" in [o["value"] for o in gui_options["countries"]["options"]]
     assert "AE" in [o["value"] for o in gui_options["countries"]["options"]]
+
+
+@pytest.mark.parametrize(
+    "payload,expected",
+    [
+        (
+            {
+                "id": 1,
+                "displayedName": "On-site",
+                "translations": {"displayed_name": {"ar": "في المقر", "en": "on_site"}},
+                "browsePage": "a/On-Site-Jobs-in-Egypt",
+            },
+            "on_site",
+        ),
+        (
+            {
+                "id": 2,
+                "displayedName": "Hybrid",
+                "translations": {"displayed_name": {"ar": "هجين", "en": "hybrid"}},
+                "browsePage": "a/Hybrid-Jobs-in-Egypt",
+            },
+            "hybrid",
+        ),
+        (
+            {
+                "id": 3,
+                "displayedName": "Remote",
+                "translations": {"displayed_name": {"ar": "عن بُعد", "en": "remote"}},
+                "browsePage": "a/Remote-Jobs-in-Egypt",
+            },
+            "remote",
+        ),
+        ({"displayedName": "On-site"}, "on_site"),
+        ({"displayedName": "Hybrid"}, "hybrid"),
+        ({"displayedName": "Remote"}, "remote"),
+    ],
+)
+def test_fetch_wuzzuf_parses_live_workplace_arrangement_shapes(db, payload, expected):
+    def transport(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        if "/api/job?" in url:
+            item = _job_item("live-wm", company_id=None)
+            item["attributes"]["workplaceArrangement"] = payload
+            return _json_response({"data": [item]})
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    cfg = WuzzufSourceConfig(enabled=True, request_delay_seconds=0.0)
+    summary = fetch_wuzzuf(db, cfg, transport=transport, sleep=lambda _s: None)
+    assert summary.new_posts == 1
+    with db.connection() as conn:
+        row = conn.execute("SELECT work_mode FROM posts").fetchone()
+    assert row["work_mode"] == expected

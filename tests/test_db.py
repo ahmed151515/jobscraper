@@ -556,3 +556,26 @@ def test_list_posts_wuzzuf_and_shared_post_sources(db):
     ]
     for col in _METADATA_COLUMNS:
         assert shared_post[col] is None
+
+
+def test_channel_and_source_post_counts(db):
+    db.sync_channels(
+        [
+            ChannelInfo("a@newsletter", "Alpha"),
+            ChannelInfo("b@newsletter", "Beta"),
+        ]
+    )
+    db.save_page(
+        "a@newsletter",
+        [
+            FetchedItem("a@newsletter", 1, "Post 1", True),
+            FetchedItem("a@newsletter", 2, "Post 2", True),
+        ],
+    )
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.save_external_post("wuzzuf", "wz-1", "Wuzzuf post 1")
+    db.save_external_post("wuzzuf", "wz-2", "Wuzzuf post 2")
+    db.save_external_post("wuzzuf", "wz-3", "Wuzzuf post 3")
+
+    assert db.channel_post_counts() == {"a@newsletter": 2}
+    assert db.source_post_counts() == {"wuzzuf": 3}

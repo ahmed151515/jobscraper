@@ -334,6 +334,9 @@ class Database:
                 )
 
     # Sources -----------------------------------------------------------
+    # ADR-0007: config.json is authoritative for external Source `enabled`
+    # state. `sources.enabled` in schema v2 is non-authoritative metadata kept
+    # intact to avoid schema churn.
 
     def upsert_source(
         self,
@@ -896,6 +899,22 @@ class Database:
                 (max(1, int(limit)),),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def channel_post_counts(self) -> dict[str, int]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT channel_jid, COUNT(*) AS amount FROM post_channels "
+                "GROUP BY channel_jid"
+            ).fetchall()
+        return {str(row["channel_jid"]): int(row["amount"]) for row in rows}
+
+    def source_post_counts(self) -> dict[str, int]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT source_key, COUNT(*) AS amount FROM post_sources "
+                "GROUP BY source_key"
+            ).fetchall()
+        return {str(row["source_key"]): int(row["amount"]) for row in rows}
 
     def status_data(self) -> StatusData:
         return StatusData(

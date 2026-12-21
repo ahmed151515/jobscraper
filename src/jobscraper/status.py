@@ -5,7 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 
 from .ai import resolve_backend_binary
-from .config import AI_BACKENDS, Config, effective_keywords, legacy_secrets_warning
+from .config import (
+    AI_BACKENDS,
+    EXTERNAL_SOURCES,
+    Config,
+    effective_keywords,
+    legacy_secrets_warning,
+)
 from .db import Database
 from .paths import AppPaths
 
@@ -108,7 +114,7 @@ def render_status(
         )
         if fetch.get("sources_total", 0):
             lines.append(
-                f"  Sources: {fetch.get('sources_ok', 0)} ok, "
+                f"  Fetch sources: {fetch.get('sources_ok', 0)} ok, "
                 f"{fetch.get('sources_failed', 0)} failed"
             )
         if fetch.get("error"):
@@ -134,14 +140,18 @@ def render_status(
         lines.append("Last classify: never")
 
     if data.channels:
+        channel_counts = db.channel_post_counts()
         lines.extend(["", "Channels:"])
         for channel in data.channels:
             state = "enabled" if channel["enabled"] else "disabled"
+            count = channel_counts.get(str(channel["jid"]), 0)
+            posts_label = "post" if count == 1 else "posts"
             line = (
                 f"  [{'x' if channel['enabled'] else ' '}] {channel['name']} "
                 f"({channel['jid']}) {state}; "
                 f"last server id {channel['last_server_id']}; "
-                f"fetched {_when(channel['last_fetched_at'])}"
+                f"fetched {_when(channel['last_fetched_at'])}; "
+                f"{count} {posts_label}"
             )
             if channel.get("last_error"):
                 line += f"; error: {channel['last_error']}"
@@ -149,11 +159,14 @@ def render_status(
     else:
         lines.extend(["", "Channels: none. Run `js channels`."])
 
+    # ADR-0007: config.json is authoritative for external Source `enabled`
+    # state; `sources.enabled` in schema v2 is non-authoritative metadata.
+    source_counts = db.source_post_counts()
     db_sources = {str(row["source_key"]): row for row in db.list_sources()}
     source_entries: list[tuple[str, str, bool, dict | None]] = [
         (
             "wuzzuf",
-            "Wuzzuf",
+            EXTERNAL_SOURCES["wuzzuf"],
             bool(config.wuzzuf.enabled),
             db_sources.pop("wuzzuf", None),
         )
@@ -161,11 +174,16 @@ def render_status(
     for key in sorted(db_sources):
         row = db_sources[key]
         source_entries.append((key, str(row["name"]), bool(row["enabled"]), row))
-    lines.extend(["", "Sources:"])
+    lines.extend(["", "External Sources:"])
     for key, name, enabled, row in source_entries:
         state = "enabled" if enabled else "disabled"
         last_fetched = _when(row.get("last_fetched_at") if row else None)
-        line = f"  [{'x' if enabled else ' '}] {name} ({key}) {state}; fetched {last_fetched}"
+        count = source_counts.get(key, 0)
+        posts_label = "post" if count == 1 else "posts"
+        line = (
+            f"  [{'x' if enabled else ' '}] {name} ({key}) {state}; "
+            f"fetched {last_fetched}; {count} {posts_label}"
+        )
         if row and row.get("last_error"):
             line += f"; error: {row['last_error']}"
         lines.append(line)
