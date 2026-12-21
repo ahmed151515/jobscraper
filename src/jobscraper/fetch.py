@@ -240,8 +240,12 @@ def _run_sources(
                         "fetched": fetched_count,
                     }
                 )
-                if "filtered_out" not in entry and hasattr(summary, "filtered_out"):
-                    filtered_out = getattr(summary, "filtered_out")
+                if "filtered_out" not in entry:
+                    filtered_out = entry.get("filtered")
+                    if filtered_out is None and hasattr(summary, "filtered_out"):
+                        filtered_out = getattr(summary, "filtered_out")
+                    if filtered_out is None and hasattr(summary, "filtered"):
+                        filtered_out = getattr(summary, "filtered")
                     if filtered_out is not None:
                         entry["filtered_out"] = int(filtered_out)
                 entry["ok"] = True
