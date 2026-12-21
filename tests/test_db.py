@@ -419,3 +419,140 @@ def test_observed_source_values_returns_distinct_values_scoped_to_source(db):
             "IT/Software Development",
         ],
     }
+
+
+_METADATA_COLUMNS = (
+    "title",
+    "company",
+    "url",
+    "location",
+    "work_mode",
+    "career_level",
+    "work_type",
+    "categories",
+    "published_at",
+    "expires_at",
+    "salary",
+)
+
+
+def test_list_posts_whatsapp_only_includes_null_metadata_and_unified_sources(db):
+    db.sync_channels([ChannelInfo("a@newsletter", "Tech Channel")])
+    db.save_page(
+        "a@newsletter",
+        [FetchedItem("a@newsletter", 1, "Python role in Cairo", True)],
+    )
+    digest = db.pending_posts()[0]["hash"]
+    db.update_classification(
+        digest,
+        status="matched",
+        reason="matched: python",
+        mode="keywords",
+        model=None,
+        filter_version=1,
+        attempts=1,
+    )
+
+    result = db.list_posts("unreviewed")
+    assert result["total"] == 1
+    post = result["posts"][0]
+    assert post["channels"] == [{"jid": "a@newsletter", "name": "Tech Channel"}]
+    assert post["sources"] == [
+        {"kind": "whatsapp", "key": "a@newsletter", "name": "Tech Channel"}
+    ]
+    for col in _METADATA_COLUMNS:
+        assert col in post
+        assert post[col] is None
+
+
+def test_list_posts_wuzzuf_and_shared_post_sources(db):
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.sync_channels([ChannelInfo("a@newsletter", "Alpha Jobs")])
+
+    db.save_external_post(
+        "wuzzuf",
+        "wz-1",
+        "Title: Senior Python Engineer\n\nBuild backend APIs.",
+        title="Senior Python Engineer",
+        company="Acme Egypt",
+        url="https://wuzzuf.net/jobs/p/123-senior-python-engineer",
+        location="Cairo, Egypt",
+        work_mode="hybrid",
+        career_level="Experienced",
+        work_type="Full Time",
+        categories="IT/Software Development",
+        published_at=1766346935,
+        expires_at=1768938935,
+        salary="30000-50000 EGP/month",
+        fetched_at=1766347000,
+    )
+    wz_hash = post_hash("Title: Senior Python Engineer\n\nBuild backend APIs.")
+    db.update_classification(
+        wz_hash,
+        status="matched",
+        reason="matched: python",
+        mode="keywords",
+        model=None,
+        filter_version=1,
+        attempts=1,
+    )
+
+    # Exact-hash shared post (WhatsApp + Wuzzuf) plus a second Wuzzuf external_id with same hash
+    db.save_page(
+        "a@newsletter",
+        [FetchedItem("a@newsletter", 1, "Shared Python Listing", True)],
+        fetched_at=1766346900,
+    )
+    shared_hash = post_hash("Shared Python Listing")
+    db.save_external_post(
+        "wuzzuf",
+        "wz-shared-1",
+        "shared python listing",
+        title="Shared Title",
+        fetched_at=1766346950,
+    )
+    db.save_external_post(
+        "wuzzuf",
+        "wz-shared-2",
+        "Shared Python Listing",
+        fetched_at=1766346960,
+    )
+    db.update_classification(
+        shared_hash,
+        status="matched",
+        reason="matched: python",
+        mode="keywords",
+        model=None,
+        filter_version=1,
+        attempts=1,
+    )
+
+    result = db.list_posts("unreviewed")
+    assert result["total"] == 2
+    by_hash = {post["hash"]: post for post in result["posts"]}
+
+    wuzzuf_post = by_hash[wz_hash]
+    assert wuzzuf_post["channels"] == []
+    assert wuzzuf_post["sources"] == [
+        {"kind": "wuzzuf", "key": "wuzzuf", "name": "Wuzzuf"}
+    ]
+    assert wuzzuf_post["title"] == "Senior Python Engineer"
+    assert wuzzuf_post["company"] == "Acme Egypt"
+    assert wuzzuf_post["url"] == "https://wuzzuf.net/jobs/p/123-senior-python-engineer"
+    assert wuzzuf_post["location"] == "Cairo, Egypt"
+    assert wuzzuf_post["work_mode"] == "hybrid"
+    assert wuzzuf_post["career_level"] == "Experienced"
+    assert wuzzuf_post["work_type"] == "Full Time"
+    assert wuzzuf_post["categories"] == "IT/Software Development"
+    assert wuzzuf_post["published_at"] == 1766346935
+    assert wuzzuf_post["expires_at"] == 1768938935
+    assert wuzzuf_post["salary"] == "30000-50000 EGP/month"
+
+    shared_post = by_hash[shared_hash]
+    assert shared_post["channels"] == [{"jid": "a@newsletter", "name": "Alpha Jobs"}]
+    assert shared_post["sources"] == [
+        {"kind": "whatsapp", "key": "a@newsletter", "name": "Alpha Jobs"},
+        {"kind": "wuzzuf", "key": "wuzzuf", "name": "Wuzzuf"},
+    ]
+    for col in _METADATA_COLUMNS:
+        assert shared_post[col] is None

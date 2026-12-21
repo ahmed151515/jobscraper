@@ -761,6 +761,9 @@ class Database:
             rows = connection.execute(
                 f"""
                 SELECT p.hash, p.content, p.first_seen_at, p.reviewed_at,
+                       p.title, p.company, p.url, p.location, p.work_mode,
+                       p.career_level, p.work_type, p.categories,
+                       p.published_at, p.expires_at, p.salary,
                        c.status, c.reason, c.error, c.mode, c.model
                 FROM classifications c
                 JOIN posts p ON p.hash=c.post_hash
@@ -774,14 +777,42 @@ class Database:
             for row in rows:
                 channels = connection.execute(
                     """
-                    SELECT pc.channel_jid, ch.name
+                    SELECT DISTINCT pc.channel_jid, ch.name
                     FROM post_channels pc
                     JOIN channels ch ON ch.jid=pc.channel_jid
                     WHERE pc.post_hash=?
-                    ORDER BY ch.name COLLATE NOCASE
+                    ORDER BY ch.name COLLATE NOCASE, pc.channel_jid
                     """,
                     (row["hash"],),
                 ).fetchall()
+                external_sources = connection.execute(
+                    """
+                    SELECT DISTINCT ps.source_key, s.name, s.kind
+                    FROM post_sources ps
+                    JOIN sources s ON s.source_key=ps.source_key
+                    WHERE ps.post_hash=?
+                    ORDER BY s.name COLLATE NOCASE, ps.source_key
+                    """,
+                    (row["hash"],),
+                ).fetchall()
+                sources = [
+                    {
+                        "kind": "whatsapp",
+                        "key": item["channel_jid"],
+                        "name": item["name"],
+                    }
+                    for item in channels
+                ] + [
+                    {
+                        "kind": item["kind"],
+                        "key": item["source_key"],
+                        "name": item["name"],
+                    }
+                    for item in external_sources
+                ]
+                sources.sort(
+                    key=lambda item: (item["name"].lower(), item["kind"], item["key"])
+                )
                 posts.append(
                     {
                         **dict(row),
@@ -789,6 +820,7 @@ class Database:
                             {"jid": item["channel_jid"], "name": item["name"]}
                             for item in channels
                         ],
+                        "sources": sources,
                     }
                 )
         pages = max(1, (total + per_page - 1) // per_page)
