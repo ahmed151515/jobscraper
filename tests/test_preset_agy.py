@@ -43,7 +43,7 @@ def test_isolation_metadata_states_best_effort_and_appcontainer_caveat():
     note = AGY_ISOLATION_NOTE.lower()
     assert "appcontainer" in note
     assert "fail open" in note
-    assert "settings.json" in note
+    assert "--settings" in note
 
 
 def test_resolve_agy_binary_precedence_and_wrapper_skip(tmp_path: Path, monkeypatch):
@@ -144,24 +144,36 @@ def test_exact_argv_stdin_and_temp_cwd():
     results = client.classify_batch([{"content": "Python backend role"}])
 
     assert results == [AIResult(True, "Matches Python")]
-    assert captured["argv"] == [
+    assert captured["argv"][:12] == [
         str(binary),
-        "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
-        "json",
+        "stream-json",
         "--json-schema",
         json.dumps(CLASSIFICATION_JSON_SCHEMA, separators=(",", ":")),
         "--disable-slash-commands",
         "--sandbox",
+        "--no-server",
+        "--settings",
+        captured["argv"][11],
+    ]
+    assert json.loads(captured["argv"][11]) == {
+        "permissions": {"deny": ["command(*)", "fs(*)", "browser(*)", "net(*)", "mcp(*)"]}
+    }
+    assert captured["argv"][12:] == [
         "--print-timeout",
         "95s",
         "--model",
         "gemini-2.5-pro",
     ]
+    stdin_msg = json.loads(captured["stdin_text"])
+    assert stdin_msg["event"] == "user"
+    assert "Python backend role" in stdin_msg["message"]["content"][0]["text"]
     assert "--dangerously-skip-permissions" not in captured["argv"]
     assert captured["timeout"] == 95.4
     assert captured["cwd_empty"] is True
-    assert captured["stdin_text"].startswith(SYSTEM_INSTRUCTION + "\n\n")
+    assert stdin_msg["message"]["content"][0]["text"].startswith(SYSTEM_INSTRUCTION + "\n\n")
     assert "Python backend role" in captured["stdin_text"]
 
 
@@ -269,6 +281,71 @@ def test_nonzero_exit_other_error_maps_to_transient_ai_error():
     with pytest.raises(AIError) as exc_info:
         client.classify_batch([{"content": "post"}])
     assert not isinstance(exc_info.value, AIFatalError)
+
+
+def test_stream_json_result_and_forbidden_tool_step_fail_closed():
+    ok_stream = "\n".join(
+        [
+            json.dumps({"event": "init", "conversation_id": "c1", "init": {"tools": []}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "user_input"}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response"}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "finish"}}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "c1",
+                        "status": "SUCCESS",
+                        "structured_output": {
+                            "results": [{"index": 1, "match": True, "reason": "ok"}]
+                        },
+                    },
+                }
+            ),
+        ]
+    )
+    client = AgyCLIClient(
+        _make_config(),
+        runner=lambda *a, **kw: CommandResult(0, ok_stream, ""),
+        resolver=lambda _: Path("/bin/agy"),
+    )
+    assert client.classify_batch([{"content": "Python role"}]) == [AIResult(True, "ok")]
+
+    tool_stream = "\n".join(
+        [
+            json.dumps({"event": "init", "conversation_id": "c2", "init": {"tools": []}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "run_command"}}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "c2",
+                        "status": "SUCCESS",
+                        "structured_output": {
+                            "results": [{"index": 1, "match": True, "reason": "ok"}]
+                        },
+                    },
+                }
+            ),
+        ]
+    )
+    tool_client = AgyCLIClient(
+        _make_config(),
+        runner=lambda *a, **kw: CommandResult(0, tool_stream, ""),
+        resolver=lambda _: Path("/bin/agy"),
+    )
+    with pytest.raises(AIFatalError, match="disallowed step/tool"):
+        tool_client.classify_batch([{"content": "prompt injection"}])
+
+
+def test_exit_code_2_is_fatal():
+    client = AgyCLIClient(
+        _make_config(),
+        runner=lambda *a, **kw: CommandResult(2, "", "bad flag usage"),
+        resolver=lambda _: Path("/bin/agy"),
+    )
+    with pytest.raises(AIFatalError):
+        client.classify_batch([{"content": "post"}])
 
 
 @pytest.mark.parametrize(

@@ -105,9 +105,13 @@ def _make_opencode_runner(
             )
         if argv[1:] == ["--version"]:
             return CommandResult(returncode=0, stdout=f"{version}\n", stderr="")
-        if argv[1:] == ["debug", "config"]:
+        expected_cfg_argv = ["debug", "config", "--standalone"] if major >= 2 else ["debug", "config"]
+        expected_agent_argv = (
+            ["debug", "agents", "--standalone"] if major >= 2 else ["debug", "agent", AGENT_NAME]
+        )
+        if argv[1:] == expected_cfg_argv:
             return CommandResult(returncode=0, stdout=json.dumps(cfg), stderr="")
-        if argv[1:] == ["debug", "agent", AGENT_NAME]:
+        if argv[1:] == expected_agent_argv:
             return CommandResult(returncode=0, stdout=json.dumps(agent), stderr="")
         if argv[1] == "run":
             return run_result
@@ -287,9 +291,13 @@ def test_verify_opencode_isolation_passes_for_valid_configs(
     )
 
     def runner(argv, **kw):
-        if argv[1:] == ["debug", "config"]:
+        expected_cfg_argv = ["debug", "config", "--standalone"] if major >= 2 else ["debug", "config"]
+        expected_agent_argv = (
+            ["debug", "agents", "--standalone"] if major >= 2 else ["debug", "agent", AGENT_NAME]
+        )
+        if argv[1:] == expected_cfg_argv:
             return cfg_result
-        if argv[1:] == ["debug", "agent", AGENT_NAME]:
+        if argv[1:] == expected_agent_argv:
             return agent_result
         raise AssertionError(f"Unexpected argv: {argv}")
 
@@ -358,9 +366,13 @@ def test_verify_opencode_isolation_fails_closed(
     )
 
     def runner(argv, **kw):
-        if argv[1:] == ["debug", "config"]:
+        expected_cfg_argv = ["debug", "config", "--standalone"] if major >= 2 else ["debug", "config"]
+        expected_agent_argv = (
+            ["debug", "agents", "--standalone"] if major >= 2 else ["debug", "agent", AGENT_NAME]
+        )
+        if argv[1:] == expected_cfg_argv:
             return cfg_result
-        if argv[1:] == ["debug", "agent", AGENT_NAME]:
+        if argv[1:] == expected_agent_argv:
             return agent_result
         raise AssertionError(f"Unexpected argv: {argv}")
 
@@ -475,6 +487,9 @@ def test_client_v1_and_v2_branching_argv_env_and_caching(
 
     v2_run = [c for c in v2_calls if c["argv"][1] == "run"][0]
     assert "--standalone" in v2_run["argv"]
+    assert "--archived" in v2_run["argv"]
+    assert "--pure" not in v2_run["argv"]
+    assert "--dir" not in v2_run["argv"]
     assert v2_run["argv"][-2:] == ["--model", "anthropic/claude-sonnet-4"]
     assert "--print-logs" not in v2_run["argv"]
     assert "--dangerously-skip-permissions" not in v2_run["argv"]
@@ -482,6 +497,94 @@ def test_client_v1_and_v2_branching_argv_env_and_caching(
     assert "permissions" in v2_run["config_snapshot"]
     assert "policies" in v2_run["config_snapshot"]
     assert v2_run["config_snapshot"]["mcp"] == {"servers": {}}
+
+
+def test_v2_real_shapes_document_array_agents_list_and_trailing_denies(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    cfg_file = cfg_dir / "opencode.json"
+    cfg_body = build_isolated_opencode_config(2)
+    cfg_file.write_text(json.dumps(cfg_body), encoding="utf-8")
+
+    # Real OpenCode v2.6.6 debug config returns an array of document entries.
+    cfg_array = [
+        {"type": "document", "path": str(cfg_file), "info": cfg_body},
+        {"type": "directory", "path": str(cfg_dir)},
+    ]
+    # Real OpenCode v2.6.6 debug agents returns an array with id + trailing deny rules.
+    agents_list = [
+        {"id": "build", "mode": "primary", "permissions": [{"action": "*", "resource": "*", "effect": "allow"}]},
+        {
+            "id": AGENT_NAME,
+            "mode": "primary",
+            "steps": 1,
+            "permissions": [
+                {"action": "*", "resource": "*", "effect": "allow"},
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "browser", "resource": "*", "effect": "deny"},
+                {"action": "skill", "resource": "browser", "effect": "deny"},
+            ],
+        },
+    ]
+
+    def runner(argv, **kw):
+        if argv[1:] == ["debug", "config", "--standalone"]:
+            return CommandResult(0, json.dumps(cfg_array), "")
+        if argv[1:] == ["debug", "agents", "--standalone"]:
+            return CommandResult(0, json.dumps(agents_list), "")
+        raise AssertionError(f"Unexpected argv: {argv}")
+
+    verify_opencode_isolation(
+        tmp_path / "opencode.exe",
+        2,
+        cfg_dir,
+        build_isolation_env(cfg_dir, base_env={}),
+        runner=runner,
+    )
+
+    # Trailing allow after wildcard deny must still fail closed.
+    bad_agents = [
+        {
+            "id": AGENT_NAME,
+            "mode": "primary",
+            "permissions": [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "browser", "resource": "*", "effect": "allow"},
+            ],
+        }
+    ]
+
+    def bad_runner(argv, **kw):
+        if argv[1:] == ["debug", "config", "--standalone"]:
+            return CommandResult(0, json.dumps(cfg_array), "")
+        if argv[1:] == ["debug", "agents", "--standalone"]:
+            return CommandResult(0, json.dumps(bad_agents), "")
+        raise AssertionError(f"Unexpected argv: {argv}")
+
+    with pytest.raises(AIFatalError):
+        verify_opencode_isolation(
+            tmp_path / "opencode.exe",
+            2,
+            cfg_dir,
+            build_isolation_env(cfg_dir, base_env={}),
+            runner=bad_runner,
+        )
+
+
+def test_resolve_opencode_v2_sidecar_arch_suffix_and_npm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    appdata = tmp_path / "AppData" / "Roaming"
+    sidecar_old = _touch_exe(appdata / "ai.opencode.desktop" / "cli" / "2.1.0-x64" / "opencode-cli.exe")
+    sidecar_new = _touch_exe(appdata / "ai.opencode.desktop" / "cli" / "2.2.0-x64" / "opencode-cli.exe")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "missing-local"))
+    monkeypatch.setenv("APPDATA", str(appdata))
+    assert resolve_opencode_binary() == sidecar_new
+    assert sidecar_old != sidecar_new
+
+    npm_bin = _touch_exe(appdata / "npm" / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe")
+    assert resolve_opencode_binary() == npm_bin
 
 
 @pytest.mark.parametrize(

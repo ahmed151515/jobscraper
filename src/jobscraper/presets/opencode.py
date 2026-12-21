@@ -39,7 +39,9 @@ V1_DENIED_TOOLS = (
 )
 
 _FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--auto")
-_SIDECAR_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$", re.IGNORECASE)
+_SIDECAR_SEMVER_RE = re.compile(
+    r"^v?(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z0-9._]+)?$", re.IGNORECASE
+)
 _VERSION_SEMVER_RE = re.compile(r"(?<!\d)v?(\d+)\.\d+\.\d+(?!\d)", re.IGNORECASE)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -72,11 +74,45 @@ def _parse_sidecar_semver(name: str) -> tuple[int, int, int] | None:
 
 def _discover_sidecar_fallbacks() -> tuple[Path, ...]:
     fallbacks: list[Path] = []
+    # Check npm @opencode/cli native binary next to opencode.cmd / global npm prefix.
+    raw_path = os.environ.get("PATH", "")
+    if raw_path:
+        for entry in raw_path.split(os.pathsep):
+            if not entry:
+                continue
+            directory = Path(entry)
+            try:
+                if any(
+                    (directory / name).exists()
+                    for name in ("opencode.cmd", "opencode.ps1", "opencode")
+                ):
+                    fallbacks.append(
+                        directory
+                        / "node_modules"
+                        / "@opencode"
+                        / "cli"
+                        / "bin"
+                        / "opencode.exe"
+                    )
+            except OSError:
+                continue
+
+    app_data = os.environ.get("APPDATA", "")
+    if app_data:
+        fallbacks.append(
+            Path(app_data)
+            / "npm"
+            / "node_modules"
+            / "@opencode"
+            / "cli"
+            / "bin"
+            / "opencode.exe"
+        )
+
     local_app_data = os.environ.get("LOCALAPPDATA", "")
     if local_app_data:
         fallbacks.append(Path(local_app_data) / "OpenCode" / "opencode-cli.exe")
 
-    app_data = os.environ.get("APPDATA", "")
     if app_data:
         sidecar_root = Path(app_data) / "ai.opencode.desktop" / "cli"
         try:
@@ -254,7 +290,19 @@ def _has_v1_deny_permission(permission: Any) -> bool:
 
 
 def _has_v2_deny_permissions(permissions: Any) -> bool:
-    return isinstance(permissions, list) and bool(permissions) and _is_v2_wildcard_deny_rule(permissions[-1])
+    if not isinstance(permissions, list) or not permissions:
+        return False
+    last_wildcard_idx = -1
+    for idx, rule in enumerate(permissions):
+        if _is_v2_wildcard_deny_rule(rule):
+            last_wildcard_idx = idx
+    if last_wildcard_idx == -1:
+        return False
+    # v2 permissions are last-match-wins; allow trailing rules only if they also deny.
+    return all(
+        isinstance(rule, dict) and rule.get("effect") == "deny"
+        for rule in permissions[last_wildcard_idx + 1 :]
+    )
 
 
 def _has_v2_tool_use_deny_policy(policies: Any) -> bool:
@@ -269,7 +317,12 @@ def _has_v2_tool_use_deny_policy(policies: Any) -> bool:
     )
 
 
-def _parse_debug_json(result: CommandResult, label: str) -> dict[str, Any]:
+def _parse_debug_json(
+    result: CommandResult,
+    label: str,
+    *,
+    allow_list: bool = False,
+) -> Any:
     if result.timed_out:
         raise AIFatalError(f"OpenCode `{label}` timed out while verifying isolation")
     if result.returncode != 0:
@@ -283,22 +336,64 @@ def _parse_debug_json(result: CommandResult, label: str) -> dict[str, Any]:
         raise AIFatalError(
             f"OpenCode `{label}` returned invalid JSON: {exc}"
         ) from exc
-    if not isinstance(parsed, dict):
-        raise AIFatalError(f"OpenCode `{label}` did not return a JSON object")
-    return parsed
+    if isinstance(parsed, dict):
+        return parsed
+    if allow_list and isinstance(parsed, list):
+        return parsed
+    expected = "a JSON object or array" if allow_list else "a JSON object"
+    raise AIFatalError(f"OpenCode `{label}` did not return {expected}")
 
 
-def _extract_debug_agent(data: dict[str, Any], major_version: int) -> dict[str, Any] | None:
+def _extract_isolated_config_doc(
+    config_data: Any,
+    config_dir: Path,
+) -> dict[str, Any]:
+    if isinstance(config_data, dict):
+        return config_data
+    if not isinstance(config_data, list):
+        raise AIFatalError("OpenCode debug config returned unexpected JSON shape")
+    target = str((config_dir / "opencode.json").resolve()).lower()
+    matched: dict[str, Any] | None = None
+    for entry in config_data:
+        if not isinstance(entry, dict) or entry.get("type") != "document":
+            continue
+        raw_path = entry.get("path")
+        info = entry.get("info")
+        if not isinstance(raw_path, str) or not isinstance(info, dict):
+            continue
+        try:
+            normalized = str(Path(raw_path).resolve()).lower()
+        except OSError:
+            normalized = raw_path.lower()
+        if normalized == target:
+            matched = info
+    if matched is None:
+        raise AIFatalError(
+            "OpenCode debug config did not load isolated opencode.json (possible #54786 silent config ignore)"
+        )
+    return matched
+
+
+def _extract_debug_agent(data: Any, major_version: int) -> dict[str, Any] | None:
+    if isinstance(data, list):
+        for entry in data:
+            if isinstance(entry, dict) and (
+                entry.get("id") == AGENT_NAME or entry.get("name") == AGENT_NAME
+            ):
+                return entry
+        return None
+    if not isinstance(data, dict):
+        return None
     if AGENT_NAME in data and isinstance(data[AGENT_NAME], dict):
         return data[AGENT_NAME]
     agents_key = "agents" if major_version >= 2 else "agent"
     nested = data.get(agents_key)
     if isinstance(nested, dict) and isinstance(nested.get(AGENT_NAME), dict):
         return nested[AGENT_NAME]
-    name = data.get("name")
+    name = data.get("id") or data.get("name")
     if name is not None and name != AGENT_NAME:
         return None
-    if any(key in data for key in ("permission", "permissions", "mode", "name")):
+    if any(key in data for key in ("permission", "permissions", "mode", "name", "id")):
         return data
     return None
 
@@ -355,7 +450,7 @@ def _verify_config_isolation(config_data: dict[str, Any], major_version: int) ->
             raise AIFatalError("OpenCode debug config contains active MCP servers")
 
 
-def _verify_agent_isolation(agent_data: dict[str, Any], major_version: int) -> None:
+def _verify_agent_isolation(agent_data: Any, major_version: int) -> None:
     extracted = _extract_debug_agent(agent_data, major_version)
     if extracted is None:
         raise AIFatalError(
@@ -389,32 +484,50 @@ def verify_opencode_isolation(
     runner: SubprocessRunner | None = None,
     timeout: float = 15.0,
 ) -> None:
-    """Verify isolated config and agent deny rules via `debug config`/`debug agent`."""
+    """Verify isolated config and agent deny rules via `debug config`/`debug agent(s)`."""
     config_hash = _config_file_hash(config_dir)
     cache_key = (str(binary), major_version, config_hash)
     if runner is None and cache_key in _ISOLATION_CACHE:
         return
 
+    config_argv = [str(binary), "debug", "config"]
+    if major_version >= 2:
+        config_argv.append("--standalone")
     config_result = run_cli_command(
-        [str(binary), "debug", "config"],
+        config_argv,
         stdin_text=None,
         timeout=timeout,
         env=env,
         cwd=None,
         runner=runner,
     )
-    config_data = _parse_debug_json(config_result, "debug config")
+    raw_config_data = _parse_debug_json(
+        config_result, "debug config", allow_list=major_version >= 2
+    )
+    config_data = (
+        _extract_isolated_config_doc(raw_config_data, config_dir)
+        if major_version >= 2
+        else raw_config_data
+    )
     _verify_config_isolation(config_data, major_version)
 
+    agent_argv = (
+        [str(binary), "debug", "agents", "--standalone"]
+        if major_version >= 2
+        else [str(binary), "debug", "agent", AGENT_NAME]
+    )
+    agent_label = "debug agents" if major_version >= 2 else f"debug agent {AGENT_NAME}"
     agent_result = run_cli_command(
-        [str(binary), "debug", "agent", AGENT_NAME],
+        agent_argv,
         stdin_text=None,
         timeout=timeout,
         env=env,
         cwd=None,
         runner=runner,
     )
-    agent_data = _parse_debug_json(agent_result, f"debug agent {AGENT_NAME}")
+    agent_data = _parse_debug_json(
+        agent_result, agent_label, allow_list=major_version >= 2
+    )
     _verify_agent_isolation(agent_data, major_version)
 
     if runner is None:
@@ -563,19 +676,31 @@ class OpenCodeCLIClient:
         empty_dir: Path,
         major_version: int,
     ) -> list[str]:
-        argv = [
-            str(binary),
-            "run",
-            "--pure",
-            "--dir",
-            str(empty_dir),
-            "--agent",
-            AGENT_NAME,
-            "--format",
-            "json",
-        ]
         if major_version >= 2:
-            argv.append("--standalone")
+            # Verified against OpenCode v2.6.6: no --pure or --dir flags;
+            # cwd=empty_dir sets the working directory.
+            argv = [
+                str(binary),
+                "run",
+                "--standalone",
+                "--archived",
+                "--agent",
+                AGENT_NAME,
+                "--format",
+                "json",
+            ]
+        else:
+            argv = [
+                str(binary),
+                "run",
+                "--pure",
+                "--dir",
+                str(empty_dir),
+                "--agent",
+                AGENT_NAME,
+                "--format",
+                "json",
+            ]
         model = (self.config.model or "").strip()
         if model:
             argv.extend(["--model", model])

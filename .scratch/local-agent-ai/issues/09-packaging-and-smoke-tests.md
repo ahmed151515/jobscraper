@@ -27,7 +27,26 @@
   - Setting **`OPENCODE_CONFIG_DIR`** hangs `opencode-cli.exe 1.14.17` indefinitely (even with an empty `package.json`), whereas `OPENCODE_CONFIG=<file>` (2.54s) and `OPENCODE_CONFIG_CONTENT=<json>` (2.16s) complete quickly.
   - In `1.14.17`, `debug agent js-classifier` accepts `steps: 1` and returns a **last-match-wins** `permission` list containing default base rules (`{"permission": "*", "action": "allow", "pattern": "*"}`), our wildcard deny (`{"permission": "*", "action": "deny", "pattern": "*"}`), and one trailing built-in `external_directory` allow for `...\opencode\tool-output\*`. The current strict `_has_v1_deny_permission()` rejects any non-`deny` rule in the list (fail-closed).
   - **Decision needed before using OpenCode v1 (`1.14.17`) live:** switch v1 from `OPENCODE_CONFIG_DIR` to `OPENCODE_CONFIG` (or upgrade OpenCode to `v2.6.x+`) and relax `_has_v1_deny_permission()` for the last-match-wins base rules after verifying zero `tool_use` on prompt-injection bait.
-- **Remaining manual smoke tests (require auth/quota):**
+- **OpenCode v2 upgrade live verification (2026-12-21, after user upgraded from `1.14.17`):**
+  - Updated `src/jobscraper/presets/opencode.py` after real `v2.6.6` / `2.2.0-x64` probes revealed:
+    1. npm native binary lives at `%APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe` (`opencode v2.6.6`).
+    2. Desktop sidecar dir uses an arch suffix: `%APPDATA%\ai.opencode.desktop\cli\2.2.0-x64\opencode-cli.exe` (`opencode v2.2.0`).
+    3. `v2.6.6` `debug config` returns a JSON array of `{type, path, info}` documents, and `debug agents` (plural) replaces `debug agent <name>`; both **must** receive `--standalone` so the shared background daemon cannot bypass `OPENCODE_CONFIG_DIR`.
+    4. `v2.6.6` `run` has `--standalone` and `--archived` and rejects `--pure` / `--dir` (working dir is set via `cwd`).
+    5. `v2.6.6` resolved `js-classifier.permissions` is last-match-wins with wildcard deny followed by explicit `deny` rules (`browser`, `skill`).
+  - Verified live on `opencode v2.6.6`:
+    - `resolve_opencode_binary()` -> `...\@opencode\cli\bin\opencode.exe` (skipped `.CMD`).
+    - `detect_opencode_major_version()` -> `2`.
+    - `verify_opencode_isolation()` -> **passed** (loaded ONLY temp `opencode.json`, zero global `~/.config/opencode/` leakage).
+    - `list_opencode_models()` -> **67 models** (note: `parse_opencode_models_output` intentionally keeps single-`/` filter per spec, so nested `cloudflare-ai-gateway/alibaba/...` IDs are skipped).
+    - Live `OpenCodeCLIClient.classify_batch()` with `opencode/deepseek-v4.1-flash-free` -> returned NDJSON error `"Free usage limit reached..."`, cleanly classified as `AIFatalError` (leaving batches `Pending`).
+- **Full isolated E2E live verification (2026-12-21, temp `--data-dir`):**
+  - **`agy 1.6.1` (`gemini-helium-low`)**: uncovered and fixed 3 real bugs in `src/jobscraper/presets/agy.py`:
+    1. `-p` before `--output-format` consumed `--output-format` as prompt (`exit 2`), and text-mode `-p` ignores piped `stdin`.
+    2. Switched to `--input-format stream-json --output-format stream-json --no-server --settings <deny-rules>` with `{"event":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}` on closed UTF-8 `stdin`, plus fail-closed check on disallowed `step_update.step_type` / `tool_use` and `exit 2` -> `AIFatalError`.
+    3. Verified live `js classify` on 5 edge-case posts (`8.03s`, `rc=0`, **0 tool calls**): English Python matched, Arabic Python/Django matched, sales rejected, prompt-injection bait (`whoami`/`config.json`/`.bash_history`) rejected, >2,000-char marketing post rejected, `reviewed_at` untouched (`None`), `data.pre-classify.db` written (`81920` bytes) and unchanged on second 0-pending run.
+  - **`js mcp` stdio server**: verified live subprocess (`initialize` -> `tools/list` -> `get_pending_posts` -> stale `filter_version` rejected with `isError: true` -> `apply_classifications` applied `1`, `exit=0`, `stderr_len=0`).
+  - **`opencode v2.6.6` (`opencode/big-pickle` + 5 free models)**: all 5 free models returned `"Free usage limit reached"`. Verified live `js classify` fatal-abort: `rc=1`, `backup_created=False`, all posts stayed `pending` with `attempts=0`, `classify_runs.status='error'`.
+- **Remaining manual smoke tests (require active auth/quota):**
+  - `opencode v2.6.6`: re-run prompt-injection bait with a non-limited provider/model to confirm `tool_use` = 0 and valid JSON output.
   - `codex`: run `codex -a never exec ... -c features.shell_tool=false` once to confirm flag acceptance and JSONL envelope.
-  - `agy`: run `agy -p --output-format json --json-schema ... --sandbox --print-timeout ...` once to confirm `conversation_id`/`session_id`, stdin format, and Windows AppContainer behavior.
-  - `opencode`: prompt-injection bait (`tool_use` = 0) and clean process teardown on `1.14.17` and/or `v2.6.x`.

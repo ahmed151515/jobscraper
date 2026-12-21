@@ -24,7 +24,20 @@ from ..models import AIResult
 AGY_ISOLATION = "best-effort"
 AGY_ISOLATION_NOTE = (
     "Windows --sandbox uses AppContainer (Win 11 24H2+) and can fail open on "
-    "unsupported builds; tool denial depends on persistent settings.json deny rules."
+    "unsupported builds; per-session --settings deny rules block tool execution "
+    "but tool definitions may still appear in context."
+)
+
+_AGY_DENY_SETTINGS = json.dumps(
+    {
+        "permissions": {
+            "deny": ["command(*)", "fs(*)", "browser(*)", "net(*)", "mcp(*)"]
+        }
+    },
+    separators=(",", ":"),
+)
+_ALLOWED_STEP_TYPES = frozenset(
+    {"", "user_input", "agent_response", "thinking", "reasoning", "finish"}
 )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -96,17 +109,52 @@ def _extract_nonzero_detail(stdout: str, stderr: str, returncode: int) -> str:
     return f"exit code {returncode}"
 
 
-def _parse_agy_envelope(stdout: str, expected: int) -> list[AIResult]:
+def _parse_agy_output(stdout: str, expected: int) -> list[AIResult]:
     raw = stdout.strip()
     if not raw:
         raise AIError("agy returned empty output")
-    try:
-        envelope = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise AIError(f"agy returned invalid JSON envelope: {exc}") from exc
-    if not isinstance(envelope, dict):
-        raise AIError("agy JSON envelope is not an object")
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if len(lines) == 1:
+        try:
+            single = json.loads(lines[0])
+        except json.JSONDecodeError as exc:
+            raise AIError(f"agy returned invalid JSON envelope: {exc}") from exc
+        if isinstance(single, dict) and "event" not in single:
+            return _parse_agy_envelope_dict(single, expected)
 
+    result_envelope: dict[str, Any] | None = None
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        ev_type = str(event.get("event") or "").strip().lower()
+        if ev_type == "step_update":
+            step = event.get("step_update")
+            if isinstance(step, dict):
+                step_type = str(step.get("step_type") or "").strip().lower()
+                if step_type and step_type not in _ALLOWED_STEP_TYPES:
+                    raise AIFatalError(
+                        f"agy attempted disallowed step/tool `{step_type}` during classification"
+                    )
+        elif ev_type == "tool_use":
+            raise AIFatalError("agy attempted tool_use during classification")
+        elif ev_type == "result":
+            payload = event.get("result")
+            if isinstance(payload, dict):
+                result_envelope = payload
+    if result_envelope is not None:
+        return _parse_agy_envelope_dict(result_envelope, expected)
+    raise AIError("agy stream-json output did not contain a result event")
+
+
+def _parse_agy_envelope(stdout: str, expected: int) -> list[AIResult]:
+    return _parse_agy_output(stdout, expected)
+
+
+def _parse_agy_envelope_dict(envelope: dict[str, Any], expected: int) -> list[AIResult]:
     # Accept either conversation_id or session_id (and tolerate neither when output is valid).
     _ = envelope.get("conversation_id") or envelope.get("session_id")
 
@@ -210,13 +258,17 @@ class AgyCLIClient:
         print_timeout_s = max(1, int(round(self.config.timeout)))
         argv = [
             str(binary),
-            "-p",
+            "--input-format",
+            "stream-json",
             "--output-format",
-            "json",
+            "stream-json",
             "--json-schema",
             json.dumps(CLASSIFICATION_JSON_SCHEMA, separators=(",", ":")),
             "--disable-slash-commands",
             "--sandbox",
+            "--no-server",
+            "--settings",
+            _AGY_DENY_SETTINGS,
             "--print-timeout",
             f"{print_timeout_s}s",
         ]
@@ -237,9 +289,22 @@ class AgyCLIClient:
             + "\n\n"
             + build_classification_prompt(self.config.criteria, posts)
         )
+        stdin_payload = (
+            json.dumps(
+                {
+                    "event": "user",
+                    "message": {
+                        "role": "user",
+                        "content": [{"type": "text", "text": prompt}],
+                    },
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
         result = run_cli_command(
             self._build_argv(binary),
-            stdin_text=prompt,
+            stdin_text=stdin_payload,
             timeout=self.config.timeout,
             cwd=None,
             runner=self._runner,
@@ -253,5 +318,6 @@ class AgyCLIClient:
             _raise_classified_error(
                 f"agy exited with status {result.returncode}: {detail}",
                 inspect_text=f"{result.stderr}\n{result.stdout}",
+                force_fatal=result.returncode == 2,
             )
-        return _parse_agy_envelope(result.stdout, len(posts))
+        return _parse_agy_output(result.stdout, len(posts))
