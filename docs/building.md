@@ -138,6 +138,16 @@ Do not move or reuse a published tag. If a release is broken after publication, 
 - The binaries are unsigned. Windows SmartScreen may warn on first launch.
 - The current release produces portable archives, not a Windows installer.
 
+## Upgrading an existing instance (v1 → v2 schema)
+
+Existing WhatsApp-only instances do **not** need to delete their database:
+
+1. Keep your `.jobscraper/` directory intact (take a backup of `.jobscraper/data.db` first).
+2. Replace `js.exe`, `jsw.exe`, and `_internal/` (or `js` and `_internal/` on Linux) with the new release files.
+3. On the next command or fetch, Job Scraper upgrades `data.db` atomically from schema v1 to v2, preserving all existing Channels, Posts, Classifications, Reviews, Fetch runs, and Classify runs.
+4. Wuzzuf stays **disabled** by default. Opt in with `js sources enable wuzzuf`.
+5. If you only want Egyptian jobs, add `"countries": ["EG"]` under `sources.wuzzuf` in `.jobscraper/config.json`. See [wuzzuf-prefilters.md](wuzzuf-prefilters.md) for all optional pre-filter keys and how to clear the Wuzzuf cursor to re-scan recent listings.
+
 ## Clean-machine checklist
 
 Test on a machine without Python or the development environment.

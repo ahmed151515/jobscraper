@@ -12,6 +12,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 neonize_datas, neonize_binaries, neonize_hidden = collect_all("neonize")
 keyring_datas, keyring_binaries, keyring_hidden = collect_all("keyring")
+tzdata_datas = collect_data_files("tzdata")
 jobscraper_datas = collect_data_files(
     "jobscraper", includes=["migrations/*.sql", "skills/*.md"]
 )
@@ -21,7 +22,7 @@ a = Analysis(
     [os.path.join(SPECPATH, "entry.py")],
     pathex=[os.path.join(ROOT, "src")],
     binaries=neonize_binaries + keyring_binaries,
-    datas=neonize_datas + keyring_datas + jobscraper_datas,
+    datas=neonize_datas + keyring_datas + tzdata_datas + jobscraper_datas,
     hiddenimports=neonize_hidden + keyring_hidden + questionary_hidden,
     hookspath=[],
     hooksconfig={},
