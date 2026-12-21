@@ -106,6 +106,11 @@ def render_status(
                 f"{fetch.get('new_posts', 0)} new Posts",
             ]
         )
+        if fetch.get("sources_total", 0):
+            lines.append(
+                f"  Sources: {fetch.get('sources_ok', 0)} ok, "
+                f"{fetch.get('sources_failed', 0)} failed"
+            )
         if fetch.get("error"):
             lines.append(f"  Error: {fetch['error']}")
     else:
@@ -143,5 +148,26 @@ def render_status(
             lines.append(line)
     else:
         lines.extend(["", "Channels: none. Run `js channels`."])
+
+    db_sources = {str(row["source_key"]): row for row in db.list_sources()}
+    source_entries: list[tuple[str, str, bool, dict | None]] = [
+        (
+            "wuzzuf",
+            "Wuzzuf",
+            bool(config.wuzzuf.enabled),
+            db_sources.pop("wuzzuf", None),
+        )
+    ]
+    for key in sorted(db_sources):
+        row = db_sources[key]
+        source_entries.append((key, str(row["name"]), bool(row["enabled"]), row))
+    lines.extend(["", "Sources:"])
+    for key, name, enabled, row in source_entries:
+        state = "enabled" if enabled else "disabled"
+        last_fetched = _when(row.get("last_fetched_at") if row else None)
+        line = f"  [{'x' if enabled else ' '}] {name} ({key}) {state}; fetched {last_fetched}"
+        if row and row.get("last_error"):
+            line += f"; error: {row['last_error']}"
+        lines.append(line)
 
     return "\n".join(lines)

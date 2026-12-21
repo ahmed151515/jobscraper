@@ -10,7 +10,7 @@ from typing import Any, Callable
 from filelock import FileLock, Timeout as FileLockTimeout
 
 from .config import Config, WuzzufSourceConfig
-from .db import Database
+from .db import Database, utc_now
 from .errors import FetchLocked, SourceError, WhatsAppError
 from .models import FetchResult
 from .paths import AppPaths
@@ -99,12 +99,13 @@ def _run_sources(
     messages: list[str] = []
 
     try:
-        # WhatsApp phase: skip neonize & whatsapp.lock entirely when --source wuzzuf
-        # or when Wuzzuf is enabled and no WhatsApp Channels are enabled.
-        should_lock_whatsapp = run_whatsapp and (bool(channels) or not run_wuzzuf)
-        if should_lock_whatsapp:
-            if channels:
-                result.sources_total += 1
+        # WhatsApp phase: skip neonize & whatsapp.lock entirely unless WhatsApp
+        # is selected AND has at least one enabled Channel.
+        if run_whatsapp and not channels and not run_wuzzuf:
+            messages.append("No enabled Channels. Run `js channels` first.")
+        if run_whatsapp and channels:
+            result.sources_total += 1
+            wa_new_before = result.new_posts
             whatsapp_lock = FileLock(str(paths.lock("whatsapp.lock")))
             try:
                 whatsapp_lock.acquire(timeout=0)
@@ -115,6 +116,8 @@ def _run_sources(
                 if not run_wuzzuf:
                     raise busy from exc
                 message = str(busy)[:1000]
+                for channel in channels:
+                    db.set_channel_error(str(channel["jid"]), message)
                 result.sources_failed += 1
                 result.errors.append(f"whatsapp: {message}")
                 result.sources["whatsapp"] = {
@@ -141,20 +144,24 @@ def _run_sources(
                         raise
                     message = str(exc)[:1000]
                     log.warning("WhatsApp Source failed: %s", exc)
+                    for channel in channels:
+                        db.set_channel_error(str(channel["jid"]), message)
                     result.sources_failed += 1
                     result.errors.append(f"whatsapp: {message}")
                     result.sources["whatsapp"] = {
-                        "new": 0,
+                        "new": result.new_posts - wa_new_before,
                         "error": message,
                         "ok": False,
                     }
                 finally:
                     if whatsapp_lock.is_locked:
                         whatsapp_lock.release()
-            if channels and "whatsapp" not in result.sources:
+            if "whatsapp" not in result.sources:
+                wa_new = result.new_posts - wa_new_before
                 if result.channels_ok > 0 or result.channels_failed == 0:
                     result.sources_ok += 1
                     result.sources["whatsapp"] = {
+                        "new": wa_new,
                         "channels_total": result.channels_total,
                         "channels_ok": result.channels_ok,
                         "channels_failed": result.channels_failed,
@@ -163,6 +170,7 @@ def _run_sources(
                 else:
                     result.sources_failed += 1
                     result.sources["whatsapp"] = {
+                        "new": wa_new,
                         "channels_total": result.channels_total,
                         "channels_ok": result.channels_ok,
                         "channels_failed": result.channels_failed,
@@ -172,6 +180,16 @@ def _run_sources(
         # Wuzzuf phase: plain HTTP, never acquires whatsapp.lock.
         if run_wuzzuf:
             result.sources_total += 1
+            db.upsert_source(
+                "wuzzuf",
+                name="Wuzzuf",
+                kind="wuzzuf",
+                enabled=config.wuzzuf.enabled,
+            )
+            before_source = db.get_source("wuzzuf")
+            before_fetched = (
+                before_source.get("last_fetched_at") if before_source else None
+            )
             runner = wuzzuf_runner or _default_wuzzuf_runner
             try:
                 summary = runner(db, config.wuzzuf)
@@ -180,6 +198,13 @@ def _run_sources(
             except (SourceError, Exception) as exc:
                 message = str(exc)[:1000]
                 log.warning("Wuzzuf Source failed: %s", exc)
+                db.upsert_source(
+                    "wuzzuf",
+                    name="Wuzzuf",
+                    kind="wuzzuf",
+                    enabled=config.wuzzuf.enabled,
+                )
+                db.update_source_state("wuzzuf", last_error=message)
                 result.sources_failed += 1
                 result.errors.append(f"wuzzuf: {message}")
                 result.sources["wuzzuf"] = {
@@ -190,6 +215,17 @@ def _run_sources(
                     "ok": False,
                 }
             else:
+                after_source = db.get_source("wuzzuf")
+                if (
+                    after_source is None
+                    or after_source.get("last_fetched_at") == before_fetched
+                    or after_source.get("last_error") is not None
+                ):
+                    db.update_source_state(
+                        "wuzzuf",
+                        last_fetched_at=utc_now(),
+                        last_error=None,
+                    )
                 new_count = int(getattr(summary, "new_posts", 0))
                 skipped_seen = int(getattr(summary, "skipped_seen", 0))
                 fetched_count = int(getattr(summary, "fetched", 0))
@@ -204,6 +240,10 @@ def _run_sources(
                         "fetched": fetched_count,
                     }
                 )
+                if "filtered_out" not in entry and hasattr(summary, "filtered_out"):
+                    filtered_out = getattr(summary, "filtered_out")
+                    if filtered_out is not None:
+                        entry["filtered_out"] = int(filtered_out)
                 entry["ok"] = True
                 result.sources["wuzzuf"] = entry
 

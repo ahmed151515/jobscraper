@@ -25,6 +25,7 @@ from .config import (
     AI_BACKENDS,
     Config,
     ConfigError,
+    _atomic_write_json,
     api_key_source,
     edit_config_file,
     edit_text_in_editor,
@@ -44,10 +45,11 @@ from .errors import FetchLocked, WhatsAppError
 from .models import ClassifyResult, FetchResult
 from .paths import AppPaths, default_data_root, setup_logging
 from .scheduler import SchedulerError, install, print_plan, remove, status as schedule_status
-from .status import render_status
+from .status import _when, render_status
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+EXTERNAL_SOURCES: dict[str, str] = {"wuzzuf": "Wuzzuf"}
 
 
 class CliError(RuntimeError):
@@ -95,17 +97,26 @@ def _print_fetch_result(result: FetchResult) -> None:
             f"Fetch: {result.channels_ok}/{result.channels_total} Channels ok, "
             f"{result.channels_failed} failed, {result.new_posts} new Posts."
         )
+    wa_info = result.sources.get("whatsapp")
+    if wa_info and wa_info.get("error"):
+        print(f"[whatsapp] error: {wa_info['error']}")
     for key, info in result.sources.items():
         if key == "whatsapp":
             continue
         if info.get("error"):
             print(f"[{key}] error: {info['error']}")
         else:
-            print(
-                f"[{key}] {info.get('new', 0)} new, "
-                f"{info.get('skipped_seen', 0)} skipped (seen), "
-                f"{info.get('fetched', 0)} fetched"
-            )
+            parts = [
+                f"{info.get('new', 0)} new",
+                f"{info.get('skipped_seen', 0)} skipped (seen)",
+            ]
+            if info.get("filtered_out") is not None:
+                parts.append(f"{info['filtered_out']} filtered out")
+            parts.append(f"{info.get('fetched', 0)} fetched")
+            error_count = int(info.get("errors", 0) or 0)
+            if error_count:
+                parts.append(f"{error_count} errors")
+            print(f"[{key}] " + ", ".join(parts))
     if result.message:
         print(result.message)
     for error in result.errors:
@@ -348,6 +359,135 @@ def cmd_channels(args: argparse.Namespace) -> int:
     print(f"Saved. {changed} Channel selection(s) changed.")
     for index, channel in enumerate(db.list_channels(), 1):
         print(_channel_line(index, channel))
+    return EXIT_OK
+
+
+def _observed_source_values(
+    db: Database, source_key: str, limit: int = 20
+) -> tuple[list[str], list[str]]:
+    roles: set[str] = set()
+    levels: set[str] = set()
+    with db.connection() as connection:
+        columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(posts)").fetchall()
+        }
+        if "categories" not in columns and "career_level" not in columns:
+            return [], []
+        rows = connection.execute(
+            """
+            SELECT DISTINCT p.categories, p.career_level
+            FROM posts p
+            JOIN post_sources ps ON ps.post_hash = p.hash
+            WHERE ps.source_key = ?
+              AND (
+                (p.categories IS NOT NULL AND TRIM(p.categories) != '')
+                OR (p.career_level IS NOT NULL AND TRIM(p.career_level) != '')
+              )
+            """,
+            (source_key,),
+        ).fetchall()
+    for row in rows:
+        raw_roles = row["categories"]
+        if raw_roles:
+            for part in str(raw_roles).split(","):
+                cleaned = part.strip()
+                if cleaned:
+                    roles.add(cleaned)
+        raw_level = row["career_level"]
+        if raw_level:
+            cleaned = str(raw_level).strip()
+            if cleaned:
+                levels.add(cleaned)
+    return (
+        sorted(roles, key=str.casefold)[:limit],
+        sorted(levels, key=str.casefold)[:limit],
+    )
+
+
+def _set_external_source_enabled(
+    paths: AppPaths, source_key: str, enabled: bool
+) -> Config:
+    try:
+        raw = json.loads(paths.config.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"cannot read {paths.config}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("config.json must contain a JSON object")
+    current = Config.from_dict(raw)
+    validate_config(current)
+    sources = raw.get("sources")
+    if sources is None:
+        sources = {}
+        raw["sources"] = sources
+    if not isinstance(sources, dict):
+        raise ConfigError("config.json `sources` must be an object")
+    entry = sources.get(source_key)
+    if entry is None:
+        entry = {}
+        sources[source_key] = entry
+    if not isinstance(entry, dict):
+        raise ConfigError(f"config.json `sources.{source_key}` must be an object")
+    entry["enabled"] = bool(enabled)
+    updated = Config.from_dict(raw)
+    validate_config(updated)
+    _atomic_write_json(paths.config, raw)
+    return updated
+
+
+def _source_line(
+    key: str, name: str, enabled: bool, row: dict | None
+) -> str:
+    state = "enabled" if enabled else "disabled"
+    last_fetched = _when(row.get("last_fetched_at") if row else None)
+    line = f"[{'x' if enabled else ' '}] {name} ({key}) {state}; fetched {last_fetched}"
+    if row and row.get("last_error"):
+        line += f"; error: {row['last_error']}"
+    return line
+
+
+def cmd_sources(args: argparse.Namespace) -> int:
+    paths, config = _paths_and_config(args)
+    command = args.sources_command or "list"
+    if command in ("enable", "disable"):
+        source_key = args.name
+        enabled = command == "enable"
+        updated = _set_external_source_enabled(paths, source_key, enabled)
+        db = _db(paths)
+        name = EXTERNAL_SOURCES[source_key]
+        db.upsert_source(source_key, name=name, kind=source_key, enabled=enabled)
+        row = db.get_source(source_key)
+        verb = "Enabled" if enabled else "Disabled"
+        print(f"{verb} source: {source_key}")
+        print(_source_line(source_key, name, updated.wuzzuf.enabled, row))
+        return EXIT_OK
+
+    db = _db(paths)
+    db_sources = {str(row["source_key"]): row for row in db.list_sources()}
+    entries: list[tuple[str, str, bool, dict | None]] = [
+        (
+            "wuzzuf",
+            EXTERNAL_SOURCES["wuzzuf"],
+            bool(config.wuzzuf.enabled),
+            db_sources.pop("wuzzuf", None),
+        )
+    ]
+    for key in sorted(db_sources):
+        row = db_sources[key]
+        entries.append((key, str(row["name"]), bool(row["enabled"]), row))
+
+    print("External Sources:")
+    for key, name, enabled, row in entries:
+        print("  " + _source_line(key, name, enabled, row))
+
+    roles, levels = _observed_source_values(db, "wuzzuf")
+    if roles or levels:
+        print("")
+        print("Observed Wuzzuf values (for optional filters in config.json):")
+        if roles:
+            print("  work_roles: " + ", ".join(roles))
+        if levels:
+            print("  career_levels: " + ", ".join(levels))
     return EXIT_OK
 
 
@@ -835,6 +975,49 @@ def build_parser() -> argparse.ArgumentParser:
     channels.add_argument("--all", action="store_true", help="enable every Channel")
     channels.add_argument("--none", action="store_true", help="disable every Channel")
     channels.set_defaults(func=cmd_channels)
+
+    sources_cmd = sub.add_parser(
+        "sources",
+        help="list or toggle external job Sources (e.g. Wuzzuf)",
+        description=(
+            "List known external job Sources (such as Wuzzuf) with enabled state, "
+            "last fetch time, last error, and observed filter values. Use "
+            "`enable` or `disable` to toggle a Source in config.json. "
+            "WhatsApp Channels stay under `js channels`."
+        ),
+    )
+    sources_sub = sources_cmd.add_subparsers(
+        dest="sources_command", metavar="SUBCOMMAND"
+    )
+    sources_sub.add_parser(
+        "list",
+        help="list external Sources and their status",
+        description=(
+            "Show known external Sources, enabled/disabled state, last fetch "
+            "time, last error, and any observed work_roles/career_levels values."
+        ),
+    )
+    sources_enable = sources_sub.add_parser(
+        "enable",
+        help="enable an external Source in config.json",
+        description="Enable an external Source in config.json without modifying other keys.",
+    )
+    sources_enable.add_argument(
+        "name",
+        choices=list(EXTERNAL_SOURCES),
+        help="external Source name",
+    )
+    sources_disable = sources_sub.add_parser(
+        "disable",
+        help="disable an external Source in config.json",
+        description="Disable an external Source in config.json without modifying other keys.",
+    )
+    sources_disable.add_argument(
+        "name",
+        choices=list(EXTERNAL_SOURCES),
+        help="external Source name",
+    )
+    sources_cmd.set_defaults(func=cmd_sources)
 
     ai_cmd = sub.add_parser(
         "ai",

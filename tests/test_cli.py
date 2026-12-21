@@ -806,3 +806,220 @@ def test_fetch_source_invalid_exits_nonzero(app_paths, capsys):
         main(["--data-dir", str(app_paths.root), "fetch", "--source", "invalid"])
     assert exc_info.value.code != 0
     assert "invalid" in capsys.readouterr().err
+
+
+def test_fetch_prints_filtered_out_and_whatsapp_source_error(
+    app_paths, config, monkeypatch, capsys
+):
+    config.classify_when = "manual"
+    save_config(app_paths, config)
+
+    def fake_run_fetch(paths, cfg, db):
+        return FetchResult(
+            channels_total=1,
+            channels_ok=0,
+            channels_failed=0,
+            new_posts=2,
+            sources_total=2,
+            sources_ok=1,
+            sources_failed=1,
+            errors=["whatsapp: WhatsApp disconnected"],
+            sources={
+                "whatsapp": {
+                    "new": 0,
+                    "error": "WhatsApp disconnected",
+                    "ok": False,
+                },
+                "wuzzuf": {
+                    "new": 2,
+                    "skipped_seen": 3,
+                    "filtered_out": 5,
+                    "fetched": 10,
+                    "ok": True,
+                },
+            },
+        )
+
+    monkeypatch.setattr("jobscraper.fetch.run_fetch", fake_run_fetch)
+
+    code = main(["--data-dir", str(app_paths.root), "fetch"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "[whatsapp] error: WhatsApp disconnected" in out
+    assert "[wuzzuf] 2 new, 3 skipped (seen), 5 filtered out, 10 fetched" in out
+
+
+def test_sources_list_shows_wuzzuf_state_and_observed_facets(
+    app_paths, config, db, capsys
+):
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=False)
+    db.update_source_state("wuzzuf", last_fetched_at=1_700_000_000, last_error="HTTP 403")
+    db.save_external_post(
+        "wuzzuf",
+        "job-1",
+        "Backend Engineer",
+        categories="IT/Software Development, Engineering - Telecom",
+        career_level="Experienced",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "sources"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Wuzzuf" in out
+    assert "wuzzuf" in out
+    assert "disabled" in out
+    assert "HTTP 403" in out
+    assert "IT/Software Development" in out
+    assert "Engineering - Telecom" in out
+    assert "Experienced" in out
+
+
+def test_sources_enable_and_disable_preserve_other_config_keys(
+    app_paths, config, db, capsys
+):
+    import json
+
+    raw = config.to_dict()
+    raw["sources"]["wuzzuf"]["enabled"] = False
+    raw["sources"]["wuzzuf"]["page_size"] = 40
+    raw["sources"]["wuzzuf"]["countries"] = ["EG"]
+    raw["fetch"]["interval_minutes"] = 30
+    app_paths.config.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    code = main(["--data-dir", str(app_paths.root), "sources", "enable", "wuzzuf"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "enabled" in out.lower()
+
+    after_enable = json.loads(app_paths.config.read_text(encoding="utf-8"))
+    assert after_enable["sources"]["wuzzuf"]["enabled"] is True
+    assert after_enable["sources"]["wuzzuf"]["page_size"] == 40
+    assert after_enable["sources"]["wuzzuf"]["countries"] == ["EG"]
+    assert after_enable["fetch"]["interval_minutes"] == 30
+    assert db.get_source("wuzzuf")["enabled"] == 1
+
+    code = main(["--data-dir", str(app_paths.root), "sources", "disable", "wuzzuf"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "disabled" in out.lower()
+
+    after_disable = json.loads(app_paths.config.read_text(encoding="utf-8"))
+    assert after_disable["sources"]["wuzzuf"]["enabled"] is False
+    assert after_disable["sources"]["wuzzuf"]["page_size"] == 40
+    assert after_disable["sources"]["wuzzuf"]["countries"] == ["EG"]
+    assert after_disable["fetch"]["interval_minutes"] == 30
+    assert db.get_source("wuzzuf")["enabled"] == 0
+
+
+def test_sources_rejects_unknown_source_name(app_paths, capsys):
+    import pytest
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--data-dir", str(app_paths.root), "sources", "enable", "linkedin"])
+    assert exc_info.value.code != 0
+    assert "linkedin" in capsys.readouterr().err
+
+
+def test_sources_enable_preserves_invalid_config_file(app_paths, capsys):
+    broken = '{"schema_version": 1, "sources": {"wuzzuf": {"max_new_per_run": "bad"}}}\n'
+    app_paths.config.write_text(broken, encoding="utf-8")
+
+    code = main(["--data-dir", str(app_paths.root), "sources", "enable", "wuzzuf"])
+    err = capsys.readouterr().err
+
+    assert code == 1
+    assert "max_new_per_run" in err
+    assert app_paths.config.read_text(encoding="utf-8") == broken
+
+
+def test_status_shows_external_sources_alongside_channels(
+    app_paths, config, db, monkeypatch, capsys
+):
+    import json
+
+    from jobscraper.models import ChannelInfo
+
+    config.wuzzuf.enabled = True
+    save_config(app_paths, config)
+    db.sync_channels([ChannelInfo("a@newsletter", "Egypt Jobs")])
+    db.set_channel_enabled("a@newsletter", True)
+    db.upsert_source("wuzzuf", name="Wuzzuf", kind="wuzzuf", enabled=True)
+    db.update_source_state("wuzzuf", last_fetched_at=1_700_000_000, last_error="HTTP 429")
+    run_id = db.start_fetch_run()
+    db.finish_fetch_run(
+        run_id,
+        status="ok",
+        channels_total=1,
+        channels_ok=1,
+        channels_failed=0,
+        new_posts=2,
+        error="wuzzuf: HTTP 429",
+        sources_total=2,
+        sources_ok=1,
+        sources_failed=1,
+        sources_json=json.dumps(
+            {
+                "whatsapp": {"new": 2, "ok": True},
+                "wuzzuf": {"new": 0, "error": "HTTP 429", "ok": False},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "jobscraper.cli.schedule_status",
+        lambda paths, cfg: "Schedule: not installed",
+    )
+
+    code = main(["--data-dir", str(app_paths.root), "status"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Sources: 1 ok, 1 failed" in out
+    assert "wuzzuf: HTTP 429" in out
+    assert "Channels:" in out
+    assert "Egypt Jobs" in out
+    assert "Sources:" in out
+    assert "Wuzzuf (wuzzuf) enabled" in out
+    assert "error: HTTP 429" in out
+
+
+def test_config_show_includes_sources_settings_without_secrets(
+    app_paths, config, monkeypatch, capsys
+):
+    import json
+
+    from jobscraper.config import save_api_key
+
+    fake = _FakeKeyring()
+    monkeypatch.setattr("jobscraper.secrets._default_keyring_backend", lambda: fake)
+    save_api_key(app_paths, "super-secret-value")
+    config.wuzzuf.enabled = True
+    config.wuzzuf.page_size = 30
+    save_config(app_paths, config)
+
+    code = main(["--data-dir", str(app_paths.root), "config", "show"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    data = json.loads(out)
+    assert data["sources"]["wuzzuf"]["enabled"] is True
+    assert data["sources"]["wuzzuf"]["page_size"] == 30
+    assert data["sources"]["wuzzuf"]["max_new_per_run"] == 200
+    assert "super-secret-value" not in out
+
+
+def test_channels_remains_whatsapp_only():
+    subparsers = _subcommands(build_parser())
+    desc = subparsers["channels"].description or ""
+    assert "WhatsApp" in desc
+    assert "wuzzuf" not in desc.lower()
+
+
+def test_schedule_print_targets_single_fetch_command(app_paths, config, capsys):
+    code = main(["--data-dir", str(app_paths.root), "schedule", "print"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "fetch" in out
+    assert "--source" not in out
