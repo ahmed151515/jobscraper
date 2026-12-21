@@ -1,6 +1,6 @@
 # Job Scraper
 
-A local-first tool that collects Posts from WhatsApp Channels the user already follows, classifies them against one Filter, and shows Matched Posts for human Review. Fetching and classification are separate commands.
+A local-first tool that collects Posts from enabled Sources (such as WhatsApp Channels the user already follows and external job boards), classifies them against one Filter, and shows Matched Posts for human Review. Fetching and classification are separate commands.
 
 ## Language
 
@@ -9,19 +9,27 @@ A WhatsApp newsletter that the account already follows and that the user has ena
 _Avoid_: group, chat, feed
 
 **Source**:
-A Channel in which a Post was seen. One Post can have several Sources.
+An enabled origin in which a Post was seen — either a WhatsApp Channel or an external job board (such as Wuzzuf). One Post can have several Sources.
 _Avoid_: origin, provider, account
 
 **Post**:
-A text or caption published in a Channel; the unit that is stored, classified, and reviewed. Media without text or a caption is skipped.
+A text or caption collected from a Channel, or a job listing collected from an external Source; the unit that is stored, classified, and reviewed. Media without text or a caption is skipped.
 _Avoid_: message, item, job
 
 **First seen**:
-The time the tool fetched a Post. WhatsApp does not provide a reliable Post timestamp through `neonize`, so this is the time shown in the UI.
+The time the tool first fetched a Post. Always present, and used when a Source provides no reliable publication timestamp (such as WhatsApp).
 _Avoid_: posted at, published at
 
+**Published at**:
+The optional original publication timestamp reported by an external Source. Absent for Sources that do not expose a reliable publication date.
+_Avoid_: first seen, fetched at
+
+**External ID**:
+The stable identifier assigned to a Post by an external Source (for example, a job board's job ID). Combined with the Source identity, it prevents duplicate collection and re-classification on repeated fetches.
+_Avoid_: post hash, row id
+
 **Post hash**:
-The SHA-256 of the Post's normalized text. It identifies a Post across Sources. The raw text is stored for display.
+The SHA-256 of the Post's normalized text. It identifies identical Posts across WhatsApp Channels. The raw text is stored for display.
 _Avoid_: ID, checksum
 
 **Filter**:
@@ -53,11 +61,11 @@ The decision or attempt to decide whether a Post is Matched or Rejected. A techn
 _Avoid_: filtering, scoring, tagging
 
 **Classify**:
-The command `js classify`, or the automatic phase after `js fetch` when `classify.when` is `on_fetch`. It reads Pending and Failed Posts, applies the current Filter, and records Classifications. It never connects to WhatsApp.
+The command `js classify`, or the automatic phase after `js fetch` when `classify.when` is `on_fetch`. It reads Pending and Failed Posts, applies the current Filter, and records Classifications. It never connects to WhatsApp or external job boards.
 _Avoid_: sync, fetch, filter
 
 **Fetch**:
-The command `js fetch`. It connects to WhatsApp, reads enabled Channels, and stores new Posts. It does not require a Filter. It classifies afterward only when `classify.when` is `on_fetch`.
+The command `js fetch`. It reads all enabled Sources (or a single Source when filtered), isolates per-source errors, and stores new Posts. It does not require a Filter. It classifies afterward only when `classify.when` is `on_fetch`.
 _Avoid_: sync, scrape, crawl, listen
 
 **Classify when**:
@@ -101,7 +109,7 @@ The highest WhatsApp server ID processed for a Channel. It advances even when a 
 _Avoid_: offset, page, last message
 
 **Fetch run**:
-One execution of `js fetch`, recorded with its start, finish, status, Channel counts, and new Post count.
+One execution of `js fetch`, recorded with its start, finish, status, per-Source counts, and new Post count.
 _Avoid_: sync, job
 
 **Classify run**:

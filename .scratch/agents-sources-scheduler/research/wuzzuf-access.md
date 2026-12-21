@@ -214,3 +214,24 @@ Prefer the lightest, most compliant plain-HTTP path that actually passes a live 
   - `meka.im` — Wuzzuf Jobs Scraper / API Playground (cites `/jobs/p/<slug>` example, UUID/slug structure, workplace modes).
   - `api.sh` — Wuzzuf job search API wrapper (cites 15 jobs/page, `on_site`/`hybrid`/`remote` modes).
   - StackOverflow threads referenced in search results documenting Wuzzuf's Emotion CSS-in-JS selectors (`div.css-1gatmva`, `h2.css-m604qf`).
+
+---
+
+## Live Probe Results (2026-12-21, Plain HTTP, No Proxy/Browser)
+
+Tested read-only from a residential IP outside the offline sandbox:
+
+| Step | Endpoint | Result | Finding |
+| --- | --- | --- | --- |
+| 1 | `GET /robots.txt` | **HTTP 200** (`5,933` B) | Does **not** disallow `/api/`, `/sitemap-job-1.xml`, `/feeds/`, or `/jobs/p/`. Disallows `/*?q=`, `/*?filters`, `/*&filters`, `/cgi-bin/`, `/login?`, `/iframe/`, and AI-training crawlers (`GPTBot`, `ClaudeBot`, etc.) + `Scrapy`/`Wget`. Explicitly declares **`Content-Signal: search=yes,ai-input=yes,ai-train=no,use=reference`**. Lists `Sitemap: https://wuzzuf.net/sitemap.xml`. |
+| 2 | `GET /user_agreement` | **HTTP 200** (`137 KB`) | Permits viewing/downloading *"solely for personal, non-commercial, and informational purposes"*; prohibits redistribution, modification, republication, or commercial use. Matches local-first personal Job Scraper use. |
+| 3 | `GET /feeds/all-jobs.xml` | **HTTP 200** (`14.9 MB`) | **STALE / FROZEN:** `5,135` items, newest `pubDate` is `Thu, 03 Dec 2026 14:10:40 GMT` (18 days stale on `2026-12-21`), oldest `Sun, 04 Oct 2026`. **Do not use.** |
+| 4 | `GET /sitemap.xml` -> `GET /sitemap-job-1.xml` | **HTTP 200** (`1.4 MB` raw / **`127.1 KB` gzip**) | **FRESH:** `4,677` active Egypt job URLs (`/jobs/p/<short_slug>-...`), all `lastmod` = `2026-12-21T02:00:20+02:00` (Saudi jobs live separately in `sitemap-saudi-job-1.xml`). No `ETag`/`Last-Modified` header (`Cache-Control: no-cache, private`). |
+| 5 | `GET /api/job?filter[other][ids]=<uuid>` | **HTTP 200** (`application/vnd.api+json`) | Returns full structured JSON:API job object (`id` UUID, `title`, `slug`, `postedAt` e.g. `"12/03/2026 14:10:40"`, `expireAt`, `description`, `requirements`, `salary`, `hideSalary`, `location` EN+AR, `workTypes`, `workplaceArrangement`, `careerLevel`, `workExperienceYears`, `keywords`, `status`, `redirectUrl`). **Note:** `filter[other][slugs]` and `filter[other][uri]` are ignored and return the full `709,579`-job table; short slug prefixes return `totalCount: 0` on `filter[other][ids]`. |
+| 6 | `POST /api/search/job` | **HTTP 400** (not blocked) | Requires `Content-Type: application/vnd.api+json` (else `415`) and `Accept: application/vnd.api+json` (else `406`). Missing-parameter response lists: `arabicAggregation`, `filters`, `job_title_suggester`, `latitude`, `longitude`, `pageSize`, `q`, `startIndex`, `userType: "guest"`. |
+| 7 | `GET /jobs/p/<slug>` | **HTTP 200** (`519 KB` HTML) | No Cloudflare challenge; sampled page had no `<script type="application/ld+json">` tag (inspect inline JSON/SSR hydration if enriching from HTML). |
+| 8 | `GET /api/job?page[limit]=3&sort=-posted_at` | **HTTP 400** (not blocked) | Endpoint is live and supports JSON:API listing; error: `Sort parameter posted_at is not allowed.` |
+| 9 | **`GET /api/job?page[limit]=5&page[offset]=0&sort=-postedAt`** | **HTTP 200** (`application/vnd.api+json`) | **Best endpoint discovered!** Returns active newest-first listings posted ~1 minute earlier (`12/21/2026 21:55:35` observed at `21:56` Cairo time — **`postedAt` is `Africa/Cairo` local time, NOT UTC**). Includes full structured fields: `title`, `slug`, `status`, `description`, `requirements`, `location` (`country.code`/`city`/`area` EN+AR), `workplaceArrangement` (`on_site`/`hybrid`/`remote`), `careerLevel`, `workExperienceYears` (`min`/`max`), `workTypes`, fixed **`workRoles`** (`id` + EN/AR `name`, e.g., `IT/Software Development`, `Customer Service/Support`, `Sales/Retail`), `salary`, `hideSalary`, `hideCompany`, and `relationships.company.data.id`. |
+| 10 | `GET /api/company/{id}` | **HTTP 200** | Resolves employer display name cleanly (e.g., `GEMMA`). **Do NOT use `include=company`** on `/api/job` — that query timed out in live testing. |
+| 11 | Taxonomy & filter probes | Mixed | `GET /api/country` -> **HTTP 200** (`164` countries). `/api/work-role(s)`, `/api/career-level(s)`, `/api/work-type(s)`, `/api/category`, `/api/job-categories` -> `404`. `filter[country]`/`filter[location.country.code]` -> `400` (`Filter should contain only allowed values`). `jobs/p/<slug>` HTML also contains `Wuzzuf.initialStoreState` (`275 KB`) and `application/ld+json` (`2` hits) if ever needed. |
+| 12 | `sitemap-job-1.xml` geography check | `4,677` jobs | `4,527` (`96.8%`) end in `-egypt`; `~150` (`3.2%`) are non-Egypt (`50` Saudi Arabia, `28` US, `25` UAE, etc.). |

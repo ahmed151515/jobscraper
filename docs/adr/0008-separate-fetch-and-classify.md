@@ -1,6 +1,6 @@
 # 0008 - Separate fetch and classification
 
-- Status: Accepted
+- Status: Accepted (updated 2026-12-21)
 - Date: 2026-11-01
 
 ## Context
@@ -14,8 +14,8 @@ and makes that choice harder.
 
 Use two commands:
 
-- `js fetch` connects to WhatsApp, stores new Posts, and records a fetch run.
-- `js classify` classifies Pending and Failed Posts and records a classification run.
+- `js fetch` reads all enabled Sources (or one Source with `--source <name>`), isolates per-source errors so a failure in one Source (e.g., Wuzzuf) does not abort others (e.g., WhatsApp), stores new Posts, and records a fetch run.
+- `js classify` classifies Pending and Failed Posts from all Sources and records a classification run. It never imports `neonize` or contacts external job boards.
 
 `classify.when` controls only whether `js fetch` starts classification after fetching:
 
@@ -25,7 +25,7 @@ Use two commands:
 `js fetch` never requires a filter. Without a configured filter, Posts remain Pending.
 `js classify` refuses to run without a complete filter.
 
-Fetching and classification use separate locks. The WhatsApp lock is released before
+Fetching and classification use separate locks. Any Source lock (such as the WhatsApp session lock) is released before
 classification starts. The web UI never classifies Posts and never starts a subprocess.
 
 ## Consequences
