@@ -133,6 +133,8 @@ def test_run_cli_command_timeout_kills_process_tree(monkeypatch):
 def test_find_executable_explicit_path_and_wrapper_filtering(tmp_path: Path, monkeypatch):
     exe = tmp_path / "agent.exe"
     exe.write_bytes(b"bin")
+    if os.name != "nt":
+        exe.chmod(0o755)
     cmd = tmp_path / "agent.cmd"
     cmd.write_text("@echo off\r\n", encoding="utf-8")
     ps1 = tmp_path / "agent.ps1"
@@ -165,7 +167,6 @@ def test_find_executable_explicit_path_and_wrapper_filtering(tmp_path: Path, mon
         assert find_executable("", ("tool",), (native_exe,)) == native_exe
         assert find_executable("", ("tool",), (native_exe,), skip_wrappers=False) == wrapper_dir / "tool.cmd"
     else:
-        exe.chmod(0o755)
         assert find_executable("", ("agent.exe",)) == exe
 
 

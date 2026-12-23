@@ -80,6 +80,9 @@ def test_resolve_claude_binary_order_and_wrappers(tmp_path: Path, monkeypatch: p
     fallback = home / ".local" / "bin" / "claude.exe"
     fallback.parent.mkdir(parents=True)
     fallback.write_bytes(b"bin")
+    if os.name != "nt":
+        explicit.chmod(0o755)
+        fallback.chmod(0o755)
 
     monkeypatch.setenv("PATH", str(path_dir))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -102,7 +105,6 @@ def test_resolve_claude_binary_order_and_wrappers(tmp_path: Path, monkeypatch: p
         path_exe.write_bytes(b"bin")
         assert resolve_claude_binary("") == path_exe
     else:
-        fallback.chmod(0o755)
         assert resolve_claude_binary("") == fallback
 
 
@@ -351,17 +353,18 @@ def test_codex_env_with_rg_prepends_sibling_path_dir(tmp_path: Path):
     rg_dir.mkdir()
     (rg_dir / "rg.exe").write_bytes(b"rg")
 
-    env = codex_env_with_rg(codex_exe, {"PATH": r"C:\Windows\System32", "KEEP": "1"})
+    sys_dir = str(tmp_path / "system-bin")
+    env = codex_env_with_rg(codex_exe, {"PATH": sys_dir, "KEEP": "1"})
     assert env["KEEP"] == "1"
     assert env["PATH"].split(os.pathsep)[0] == str(rg_dir)
-    assert env["PATH"].split(os.pathsep)[1] == r"C:\Windows\System32"
+    assert env["PATH"].split(os.pathsep)[1] == sys_dir
 
     # When no sibling path/ exists, PATH is left untouched.
     standalone = tmp_path / "bin" / "codex.exe"
     standalone.parent.mkdir()
     standalone.write_bytes(b"codex")
-    env_plain = codex_env_with_rg(standalone, {"PATH": r"C:\Windows\System32"})
-    assert env_plain["PATH"] == r"C:\Windows\System32"
+    env_plain = codex_env_with_rg(standalone, {"PATH": sys_dir})
+    assert env_plain["PATH"] == sys_dir
 
 
 def test_codex_missing_binary_raises_fatal():

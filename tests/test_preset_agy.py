@@ -61,6 +61,11 @@ def test_resolve_agy_binary_precedence_and_wrapper_skip(tmp_path: Path, monkeypa
     fallback_agy.parent.mkdir(parents=True)
     fallback_agy.write_bytes(b"exe")
 
+    if os.name != "nt":
+        path_agy.chmod(0o755)
+        explicit.chmod(0o755)
+        fallback_agy.chmod(0o755)
+
     monkeypatch.setenv("PATH", str(path_dir))
     monkeypatch.setenv("LOCALAPPDATA", str(local_appdata))
 
@@ -85,11 +90,6 @@ def test_resolve_agy_binary_precedence_and_wrapper_skip(tmp_path: Path, monkeypa
     # 5. Returns None when neither PATH nor LOCALAPPDATA has it
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     assert resolve_agy_binary("") is None
-
-    if os.name != "nt":
-        path_agy.chmod(0o755)
-        explicit.chmod(0o755)
-        fallback_agy.chmod(0o755)
 
 
 def test_empty_posts_returns_empty_without_spawning():
