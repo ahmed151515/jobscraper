@@ -31,6 +31,8 @@ class AIResult:
 class Counts:
     pending: int = 0
     unreviewed: int = 0
+    applied: int = 0
+    dismissed: int = 0
     rejected: int = 0
     failed: int = 0
     reviewed: int = 0
@@ -39,6 +41,8 @@ class Counts:
         return {
             "pending": self.pending,
             "unreviewed": self.unreviewed,
+            "applied": self.applied,
+            "dismissed": self.dismissed,
             "rejected": self.rejected,
             "failed": self.failed,
             "reviewed": self.reviewed,

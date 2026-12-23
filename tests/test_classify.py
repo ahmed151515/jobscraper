@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+import threading
 
 import pytest
 from filelock import FileLock
@@ -390,3 +391,154 @@ def test_classify_default_factory_uses_backend_registry(app_paths, config, db, m
     assert len(seen) == 1
     assert seen[0].backend == "codex"
     assert seen[0].binary_path == "/custom/codex"
+
+
+def test_keyword_classification_emits_structured_events(app_paths, config, db):
+    _seed(db)
+    set_filter_keywords(config, ["backend"])
+    save_config(app_paths, config)
+    events: list[dict] = []
+
+    run_classify(app_paths, config, db, on_event=events.append)
+
+    for event in events:
+        assert set(event.keys()) == {"kind", "phase", "message", "data"}
+        assert event["kind"] == "classify"
+        assert event["phase"] in {"start", "batch", "post", "error", "cancelled", "done"}
+        assert isinstance(event["message"], str)
+        assert isinstance(event["data"], dict)
+
+    assert events[0]["phase"] == "start"
+    assert events[-1]["phase"] == "done"
+    post_events = [e for e in events if e["phase"] == "post"]
+    assert len(post_events) == 2
+    assert {e["data"]["status"] for e in post_events} == {"matched", "rejected"}
+
+
+def test_ai_classification_emits_batch_post_and_error_events(app_paths, config, db):
+    _seed_many(db, 4)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake-model"
+    config.ai_batch_size = 2
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+    events: list[dict] = []
+    calls = 0
+
+    class FlakyClient:
+        def __init__(self, ai_config):
+            pass
+
+        def classify_batch(self, posts):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise AIError("temporary error")
+            return [AIResult(True, "great fit") for _ in posts]
+
+    run_classify(
+        app_paths,
+        config,
+        db,
+        ai_client_factory=FlakyClient,
+        on_event=events.append,
+    )
+
+    assert events[0]["phase"] == "start"
+    assert events[-1]["phase"] == "done"
+    batch_starts = [
+        e for e in events if e["phase"] == "batch" and e["data"].get("status") == "start"
+    ]
+    assert len(batch_starts) == 2
+    errors = [e for e in events if e["phase"] == "error"]
+    assert len(errors) == 1
+    assert "temporary error" in errors[0]["message"]
+    post_events = [e for e in events if e["phase"] == "post"]
+    assert len(post_events) == 4
+    assert [e["data"]["status"] for e in post_events] == [
+        "failed",
+        "failed",
+        "matched",
+        "matched",
+    ]
+
+
+def test_ai_classification_cancel_between_batches_records_cancelled_run(
+    app_paths, config, db
+):
+    _seed_many(db, 6)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake-model"
+    config.ai_batch_size = 2
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+    cancel = threading.Event()
+    events: list[dict] = []
+    calls = 0
+
+    class CancellingClient:
+        def __init__(self, ai_config):
+            pass
+
+        def classify_batch(self, posts):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                cancel.set()
+                raise AIError("aborted due to cancel")
+            return [AIResult(True, "fit") for _ in posts]
+
+    result = run_classify(
+        app_paths,
+        config,
+        db,
+        ai_client_factory=CancellingClient,
+        on_event=events.append,
+        cancel_event=cancel,
+    )
+
+    assert calls == 2
+    assert result.matched == 2
+    assert result.failed == 0
+    assert result.message == "Cancelled by user"
+    assert db.counts().unreviewed == 2
+    assert db.counts().pending == 4
+    assert db.counts().failed == 0
+    latest = db.latest_classify_run()
+    assert latest["status"] == "error"
+    assert latest["error"] == "Cancelled by user"
+    assert events[-1]["phase"] == "cancelled"
+    assert events[-1]["message"] == "Cancelled by user"
+
+
+def test_ai_classification_forwards_cancel_event_to_cli_runner(
+    app_paths, config, db
+):
+    from jobscraper.cli_runner import get_cancel_event
+
+    _seed_many(db, 2)
+    set_filter_prompt(config, "Only backend jobs")
+    config.ai_model = "fake-model"
+    set_filter_mode(config, "ai")
+    save_config(app_paths, config)
+    cancel = threading.Event()
+    seen_cancel: list[threading.Event | None] = []
+
+    class InspectingClient:
+        def __init__(self, ai_config):
+            pass
+
+        def classify_batch(self, posts):
+            seen_cancel.append(get_cancel_event())
+            return [AIResult(True, "fit") for _ in posts]
+
+    run_classify(
+        app_paths,
+        config,
+        db,
+        ai_client_factory=InspectingClient,
+        cancel_event=cancel,
+    )
+
+    assert seen_cancel == [cancel]
+    assert get_cancel_event() is None

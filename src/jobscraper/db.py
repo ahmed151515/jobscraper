@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
@@ -9,17 +10,31 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from .config import normalize_wuzzuf_mode_token
 from .hashing import post_hash
 from .models import ChannelInfo, Counts, FetchedItem, StatusData
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _UNSET: Any = object()
 _SQLITE_IN_CHUNK = 500
 _TABS = {
-    "unreviewed": "c.status = 'matched' AND p.reviewed_at IS NULL",
+    "unreviewed": "c.status = 'matched' AND p.review_outcome IS NULL AND p.reviewed_at IS NULL",
+    "applied": "c.status = 'matched' AND p.review_outcome = 'applied'",
+    "dismissed": "c.status = 'matched' AND p.review_outcome = 'dismissed'",
     "rejected": "c.status = 'rejected'",
     "failed": "c.status = 'failed'",
-    "reviewed": "c.status = 'matched' AND p.reviewed_at IS NOT NULL",
+    "pending": "c.status = 'pending'",
+    "reviewed": "c.status = 'matched' AND (p.review_outcome IS NOT NULL OR p.reviewed_at IS NOT NULL)",
+}
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_SORT_CLAUSES = {
+    "first_seen": "p.first_seen_at DESC, p.hash",
+    "published": "(p.published_at IS NULL) ASC, p.published_at DESC, p.first_seen_at DESC, p.hash",
 }
 
 
@@ -62,8 +77,8 @@ def _execute_sql_statements(connection: sqlite3.Connection, sql: str) -> None:
         connection.execute(statement)
 
 
-def _apply_migration_002(connection: sqlite3.Connection, sql: str) -> None:
-    """Apply migration 002 idempotently inside the caller's active transaction."""
+def _apply_migration_idempotent(connection: sqlite3.Connection, sql: str) -> None:
+    """Apply a migration SQL script idempotently inside the caller's transaction."""
     columns_cache: dict[str, set[str]] = {}
     for statement in _split_sql_statements(sql):
         match = _ALTER_ADD_COLUMN_RE.match(statement)
@@ -121,6 +136,20 @@ class Database:
         migration_002 = (migrations_dir / "002_multi_source.sql").read_text(
             encoding="utf-8"
         )
+        migration_003 = (
+            migrations_dir / "003_review_outcome_and_observability.sql"
+        ).read_text(encoding="utf-8")
+        with self.connection() as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version > SCHEMA_VERSION:
+                raise DatabaseError(
+                    f"database schema version {version} is newer than this program"
+                )
+        if 0 < version < SCHEMA_VERSION and str(self.path) != ":memory:" and self.path.exists():
+            from .backup import create_pre_classify_backup
+            from .paths import AppPaths
+
+            create_pre_classify_backup(AppPaths(self.path.parent), self)
         with self.connection() as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version > SCHEMA_VERSION:
@@ -128,21 +157,22 @@ class Database:
                     f"database schema version {version} is newer than this program"
                 )
             connection.execute("PRAGMA journal_mode=WAL")
-            if version == 0:
+            if version < SCHEMA_VERSION:
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    _execute_sql_statements(connection, initial_sql)
-                    _apply_migration_002(connection, migration_002)
-                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-                except BaseException:
-                    connection.execute("ROLLBACK")
-                    raise
-                else:
-                    connection.execute("COMMIT")
-            elif version == 1:
-                connection.execute("BEGIN IMMEDIATE")
-                try:
-                    _apply_migration_002(connection, migration_002)
+                    if version == 0:
+                        _execute_sql_statements(connection, initial_sql)
+                        _apply_migration_idempotent(connection, migration_002)
+                        _apply_migration_idempotent(connection, migration_003)
+                    elif version == 1:
+                        _apply_migration_idempotent(connection, migration_002)
+                        _apply_migration_idempotent(connection, migration_003)
+                    elif version == 2:
+                        _apply_migration_idempotent(connection, migration_003)
+                    else:
+                        raise DatabaseError(
+                            f"unsupported database schema version {version}"
+                        )
                     connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 except BaseException:
                     connection.execute("ROLLBACK")
@@ -572,7 +602,9 @@ class Database:
             _add(career_levels, row["career_level"])
             if row["work_type"]:
                 for part in str(row["work_type"]).split(","):
-                    _add(work_types, part)
+                    cleaned = part.strip()
+                    if cleaned:
+                        _add(work_types, normalize_wuzzuf_mode_token(cleaned))
             if row["categories"]:
                 for part in str(row["categories"]).split(","):
                     _add(work_roles, part)
@@ -635,11 +667,21 @@ class Database:
                 ),
             )
 
-    def start_classify_run(self) -> int:
+    def reset_source_cursor(self, source_key: str) -> bool:
+        """Clear the stored watermark cursor for an external Source."""
+        return self.update_source_state(source_key, cursor=None)
+
+    def start_classify_run(
+        self,
+        *,
+        backend: str | None = None,
+        model: str | None = None,
+    ) -> int:
         with self.transaction() as connection:
             cursor = connection.execute(
-                "INSERT INTO classify_runs(started_at, status) VALUES (?, 'running')",
-                (utc_now(),),
+                "INSERT INTO classify_runs(started_at, status, backend, model) "
+                "VALUES (?, 'running', ?, ?)",
+                (utc_now(), backend, model),
             )
             return int(cursor.lastrowid)
 
@@ -653,16 +695,30 @@ class Database:
         rejected: int,
         failed: int,
         error: str | None = None,
+        backend: str | None = _UNSET,
+        model: str | None = _UNSET,
     ) -> None:
+        assignments = [
+            "finished_at=?",
+            "status=?",
+            "total=?",
+            "matched=?",
+            "rejected=?",
+            "failed=?",
+            "error=?",
+        ]
+        params: list[Any] = [utc_now(), status, total, matched, rejected, failed, error]
+        if backend is not _UNSET:
+            assignments.append("backend=?")
+            params.append(backend)
+        if model is not _UNSET:
+            assignments.append("model=?")
+            params.append(model)
+        params.append(run_id)
         with self.transaction() as connection:
             connection.execute(
-                """
-                UPDATE classify_runs
-                SET finished_at=?, status=?, total=?, matched=?, rejected=?,
-                    failed=?, error=?
-                WHERE id=?
-                """,
-                (utc_now(), status, total, matched, rejected, failed, error, run_id),
+                f"UPDATE classify_runs SET {', '.join(assignments)} WHERE id=?",
+                params,
             )
 
     # Classification ---------------------------------------------------
@@ -672,23 +728,33 @@ class Database:
             rows = connection.execute(
                 "SELECT status, COUNT(*) AS amount FROM classifications GROUP BY status"
             ).fetchall()
-            reviewed = int(
-                connection.execute(
-                    """
-                    SELECT COUNT(*) FROM classifications c
-                    JOIN posts p ON p.hash=c.post_hash
-                    WHERE c.status='matched' AND p.reviewed_at IS NOT NULL
-                    """
-                ).fetchone()[0]
-            )
+            review_rows = connection.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN p.review_outcome = 'applied'
+                              OR (p.review_outcome IS NULL AND p.reviewed_at IS NOT NULL)
+                             THEN 1 ELSE 0 END) AS applied,
+                    SUM(CASE WHEN p.review_outcome = 'dismissed'
+                             THEN 1 ELSE 0 END) AS dismissed,
+                    SUM(CASE WHEN p.review_outcome IS NULL AND p.reviewed_at IS NULL
+                             THEN 1 ELSE 0 END) AS unreviewed
+                FROM classifications c
+                JOIN posts p ON p.hash=c.post_hash
+                WHERE c.status='matched'
+                """
+            ).fetchone()
         by_status = {str(row["status"]): int(row["amount"]) for row in rows}
-        matched = by_status.get("matched", 0)
+        applied = int(review_rows["applied"] or 0) if review_rows else 0
+        dismissed = int(review_rows["dismissed"] or 0) if review_rows else 0
+        unreviewed = int(review_rows["unreviewed"] or 0) if review_rows else 0
         return Counts(
             pending=by_status.get("pending", 0),
-            unreviewed=matched - reviewed,
+            unreviewed=unreviewed,
+            applied=applied,
+            dismissed=dismissed,
             rejected=by_status.get("rejected", 0),
             failed=by_status.get("failed", 0),
-            reviewed=reviewed,
+            reviewed=applied + dismissed,
         )
 
     def pending_posts(self, limit: int | None = None) -> list[dict[str, Any]]:
@@ -718,6 +784,7 @@ class Database:
         filter_version: int,
         error: str | None = None,
         attempts: int = 0,
+        ai_backend: str | None = None,
     ) -> None:
         if status not in {"matched", "rejected", "failed"}:
             raise DatabaseError(f"invalid classification status {status}")
@@ -726,7 +793,7 @@ class Database:
                 """
                 UPDATE classifications
                 SET status=?, reason=?, mode=?, model=?, filter_version=?,
-                    error=?, attempts=?, classified_at=?
+                    error=?, attempts=?, classified_at=?, ai_backend=?
                 WHERE post_hash=?
                 """,
                 (
@@ -738,18 +805,70 @@ class Database:
                     error,
                     attempts,
                     utc_now(),
+                    ai_backend,
                     digest,
                 ),
             )
 
     def list_posts(
-        self, tab: str, page: int = 1, per_page: int = 50
+        self,
+        tab: str,
+        page: int = 1,
+        per_page: int = 50,
+        *,
+        search: str | None = None,
+        source: str | None = None,
+        work_mode: str | None = None,
+        sort: str = "first_seen",
     ) -> dict[str, Any]:
         if tab not in _TABS:
             raise DatabaseError(f"unknown tab {tab!r}")
+        if sort not in _SORT_CLAUSES:
+            raise DatabaseError(f"unknown sort {sort!r}")
         page = max(1, int(page))
         per_page = max(1, min(200, int(per_page)))
-        where = _TABS[tab]
+        conditions = [_TABS[tab]]
+        params: list[Any] = []
+        if search is not None:
+            needle = search.strip()
+            if needle:
+                pattern = f"%{_escape_like(needle)}%"
+                conditions.append(
+                    "("
+                    "COALESCE(p.title, '') LIKE ? ESCAPE '\\' "
+                    "OR COALESCE(p.company, '') LIKE ? ESCAPE '\\' "
+                    "OR COALESCE(p.location, '') LIKE ? ESCAPE '\\' "
+                    "OR p.content LIKE ? ESCAPE '\\'"
+                    ")"
+                )
+                params.extend((pattern, pattern, pattern, pattern))
+        if source is not None:
+            src = source.strip()
+            if src and src.casefold() != "all":
+                if src == "whatsapp":
+                    conditions.append(
+                        "EXISTS (SELECT 1 FROM post_channels pc "
+                        "WHERE pc.post_hash = p.hash)"
+                    )
+                else:
+                    conditions.append(
+                        "("
+                        "EXISTS (SELECT 1 FROM post_channels pc "
+                        "WHERE pc.post_hash = p.hash AND pc.channel_jid = ?) "
+                        "OR EXISTS (SELECT 1 FROM post_sources ps "
+                        "WHERE ps.post_hash = p.hash AND ps.source_key = ?)"
+                        ")"
+                    )
+                    params.extend((src, src))
+        if work_mode is not None:
+            wm = work_mode.strip()
+            if wm and wm.casefold() != "all":
+                conditions.append(
+                    "LOWER(REPLACE(REPLACE(COALESCE(p.work_mode, ''), '-', '_'), ' ', '_')) = ?"
+                )
+                params.append(normalize_wuzzuf_mode_token(wm))
+        where = " AND ".join(conditions)
+        order_by = _SORT_CLAUSES[sort]
         with self.connection() as connection:
             total = int(
                 connection.execute(
@@ -758,23 +877,25 @@ class Database:
                     FROM classifications c
                     JOIN posts p ON p.hash=c.post_hash
                     WHERE {where}
-                    """
+                    """,
+                    params,
                 ).fetchone()[0]
             )
             rows = connection.execute(
                 f"""
-                SELECT p.hash, p.content, p.first_seen_at, p.reviewed_at,
+                SELECT p.hash, p.content, p.first_seen_at, p.reviewed_at, p.review_outcome,
                        p.title, p.company, p.url, p.location, p.work_mode,
                        p.career_level, p.work_type, p.categories,
                        p.published_at, p.expires_at, p.salary,
-                       c.status, c.reason, c.error, c.mode, c.model
+                       c.status, c.reason, c.error, c.mode, c.model,
+                       c.ai_backend, c.filter_version, c.classified_at, c.attempts
                 FROM classifications c
                 JOIN posts p ON p.hash=c.post_hash
                 WHERE {where}
-                ORDER BY p.first_seen_at DESC, p.hash
+                ORDER BY {order_by}
                 LIMIT ? OFFSET ?
                 """,
-                (per_page, (page - 1) * per_page),
+                [*params, per_page, (page - 1) * per_page],
             ).fetchall()
             posts = []
             for row in rows:
@@ -836,11 +957,21 @@ class Database:
             "posts": posts,
         }
 
-    def review_post(self, digest: str, reviewed: bool) -> tuple[bool, str]:
+    def review_post(
+        self, digest: str, outcome: str | bool | None
+    ) -> tuple[bool, str]:
+        if isinstance(outcome, bool):
+            target: str | None = "applied" if outcome else None
+        elif outcome is None:
+            target = None
+        elif outcome in {"applied", "dismissed"}:
+            target = outcome
+        else:
+            raise DatabaseError(f"invalid review outcome {outcome!r}")
         with self.transaction() as connection:
             row = connection.execute(
                 """
-                SELECT c.status, p.reviewed_at
+                SELECT c.status, p.reviewed_at, p.review_outcome
                 FROM classifications c
                 JOIN posts p ON p.hash=c.post_hash
                 WHERE p.hash=?
@@ -851,39 +982,63 @@ class Database:
                 return False, "Post not found"
             if row["status"] != "matched":
                 return False, "Only Matched Posts can be reviewed"
-            if reviewed:
-                cursor = connection.execute(
-                    "UPDATE posts SET reviewed_at=? "
-                    "WHERE hash=? AND reviewed_at IS NULL",
-                    (utc_now(), digest),
+            current_reviewed_at = row["reviewed_at"]
+            current_outcome = row["review_outcome"]
+            if current_outcome is None and current_reviewed_at is not None:
+                current_outcome = "applied"
+            if target is not None:
+                if current_outcome == target and current_reviewed_at is not None:
+                    return False, f"Post is already {target}"
+                connection.execute(
+                    "UPDATE posts SET reviewed_at=?, review_outcome=? WHERE hash=?",
+                    (utc_now(), target, digest),
                 )
-                if cursor.rowcount == 0:
-                    return False, "Post is already reviewed"
-                return True, "Reviewed"
-            cursor = connection.execute(
-                "UPDATE posts SET reviewed_at=NULL "
-                "WHERE hash=? AND reviewed_at IS NOT NULL",
+                return True, "Applied" if target == "applied" else "Dismissed"
+            if current_outcome is None and current_reviewed_at is None:
+                return False, "Post is not reviewed"
+            connection.execute(
+                "UPDATE posts SET reviewed_at=NULL, review_outcome=NULL WHERE hash=?",
                 (digest,),
             )
-            if cursor.rowcount == 0:
-                return False, "Post is not reviewed"
             return True, "Review undone"
 
     # Status ------------------------------------------------------------
 
     def latest_fetch_run(self) -> dict[str, Any] | None:
+        runs = self.list_fetch_runs(limit=1)
+        return runs[0] if runs else None
+
+    def list_fetch_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM fetch_runs ORDER BY started_at DESC, id DESC LIMIT 1"
-            ).fetchone()
-        return dict(row) if row else None
+            rows = connection.execute(
+                "SELECT * FROM fetch_runs ORDER BY started_at DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            raw_json = item.get("sources_json")
+            if raw_json:
+                try:
+                    item["sources"] = json.loads(raw_json)
+                except (TypeError, ValueError):
+                    item["sources"] = None
+            else:
+                item["sources"] = None
+            results.append(item)
+        return results
 
     def latest_classify_run(self) -> dict[str, Any] | None:
+        runs = self.list_classify_runs(limit=1)
+        return runs[0] if runs else None
+
+    def list_classify_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM classify_runs ORDER BY started_at DESC, id DESC LIMIT 1"
-            ).fetchone()
-        return dict(row) if row else None
+            rows = connection.execute(
+                "SELECT * FROM classify_runs ORDER BY started_at DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def failed_errors(self, limit: int = 5) -> list[dict[str, Any]]:
         with self.connection() as connection:

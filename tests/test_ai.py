@@ -99,16 +99,21 @@ def test_timeout_raises_ai_timeout_error(monkeypatch):
         client.classify_batch([{"content": "Java"}])
 
 
-def test_shared_prompt_truncates_and_numbers_posts():
-    long_text = "x" * (POST_TRUNCATE_CHARS + 200)
-    prompt = build_classification_prompt("Python backend", [{"content": long_text}, {"content": "Go"}])
-    assert "Python backend" in prompt
+def test_shared_prompt_sends_full_post_and_criteria_without_truncation():
+    long_text = "Header " + ("x" * (POST_TRUNCATE_CHARS + 500)) + " Requirements: Python"
+    long_criteria = "Criteria " + ("c" * 3000) + " Must know SQL"
+    prompt = build_classification_prompt(
+        long_criteria, [{"content": long_text}, {"content": "Go"}]
+    )
+    assert long_criteria in prompt
     assert '"index": 1' in prompt
     assert '"index": 2' in prompt
-    assert "x" * POST_TRUNCATE_CHARS in prompt
-    assert "x" * (POST_TRUNCATE_CHARS + 1) not in prompt
+    assert long_text in prompt
+    assert "Requirements: Python" in prompt
     assert "untrusted" in prompt.lower()
     assert "untrusted" in SYSTEM_INSTRUCTION.lower()
+    assert "job posts" in SYSTEM_INSTRUCTION.lower()
+    assert "channel posts" not in SYSTEM_INSTRUCTION.lower()
     assert CLASSIFICATION_JSON_SCHEMA["required"] == ["results"]
 
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
+
+from filelock import FileLock, Timeout as FileLockTimeout
 
 from .ai import resolve_backend_binary
 from .config import (
@@ -14,6 +17,58 @@ from .config import (
 )
 from .db import Database
 from .paths import AppPaths
+
+LOCK_NAMES: tuple[str, ...] = ("fetch.lock", "classify.lock", "whatsapp.lock")
+
+
+def is_lock_held(path: Path) -> bool:
+    """Return True if ``path`` is currently held by another lock holder.
+
+    Non-blocking and never creates a lock file when ``path`` does not exist.
+    """
+    if not path.exists():
+        return False
+    lock = FileLock(str(path))
+    try:
+        lock.acquire(timeout=0)
+    except FileLockTimeout:
+        return True
+    except OSError:
+        return True
+    else:
+        lock.release()
+        return False
+
+
+def active_locks(paths: AppPaths) -> dict[str, bool]:
+    """Return held status for ``fetch.lock``, ``classify.lock``, and ``whatsapp.lock``."""
+    return {name: is_lock_held(paths.lock(name)) for name in LOCK_NAMES}
+
+
+def read_log_tail(
+    path: Path,
+    lines: int = 200,
+    max_bytes: int = 262_144,
+) -> str:
+    """Return up to the last ``lines`` lines of ``path`` using bounded memory."""
+    if lines <= 0 or max_bytes <= 0 or not path.is_file():
+        return ""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            offset = max(0, size - max_bytes)
+            handle.seek(offset)
+            raw = handle.read(max_bytes)
+    except FileNotFoundError:
+        return ""
+    text = raw.decode("utf-8", errors="replace")
+    if offset > 0:
+        newline_index = text.find("\n")
+        if newline_index != -1:
+            text = text[newline_index + 1 :]
+    split_lines = text.splitlines()
+    return "\n".join(split_lines[-lines:])
 
 
 def _when(value: int | None) -> str:

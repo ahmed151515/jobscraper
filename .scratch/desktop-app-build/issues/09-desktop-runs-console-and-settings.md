@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] **Runs & Live Console** displays recent `Fetch runs` with per-Source breakdown (`WhatsApp` ok/fail + `Wuzzuf` `new`/`skipped_seen`/`filtered_out`) and `Classify runs` with actual `backend`/`model` and counts (wrapped in LTR isolates so Arabic RTL never reverses counts).
 - [ ] Clicking any failed or completed run row opens a `RunErrorDialog` showing the full untruncated error and per-Source JSON summary.

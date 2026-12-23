@@ -92,17 +92,25 @@ _Avoid_: irrelevant, skipped, failed
 A Post whose Classification could not be completed because of an API, parsing, or technical error. It is retried on the next classification run and is read-only in the UI.
 _Avoid_: rejected, error, broken
 
-**Reviewed**:
-A Matched Post that the user has acknowledged. The user can undo the Review.
-_Avoid_: seen, read, done, archived
+**Review**:
+The human act of recording an outcome (Applied or Dismissed) on a Matched Post, or undoing it back to Unreviewed. Never performed by Classification or an AI agent.
+_Avoid_: triage, approve
 
 **Unreviewed**:
-A Matched Post that the user has not acknowledged.
+A Matched Post that the user has not yet marked as Applied or Dismissed.
 _Avoid_: pending, new
 
-**Review**:
-The human act of marking a Matched Post as Reviewed, or undoing that mark. Never performed by Classification or an AI agent.
-_Avoid_: triage, approve
+**Applied**:
+A Matched Post that the user has marked as applied to during Review. Distinct from Classification status.
+_Avoid_: accepted, matched
+
+**Dismissed**:
+A Matched Post that the user has skipped during Review (for example, unsuitable, expired, or duplicate). Distinct from Rejected, which is produced by Classification.
+_Avoid_: rejected, ignored, deleted
+
+**Reviewed**:
+A legacy combined label for Matched Posts with a recorded human Review outcome (Applied or Dismissed). The user can undo the Review.
+_Avoid_: seen, read, done, archived
 
 **Channel cursor**:
 The highest WhatsApp server ID processed for a Channel. It advances even when a Post is contentless or a duplicate.

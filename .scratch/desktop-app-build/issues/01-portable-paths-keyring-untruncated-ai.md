@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Data directory resolution follows exact precedence: explicit `--data-dir` / `JOBSCRAPER_DATA_DIR` override → `<executable_dir>/.jobscraper` when running as a frozen bundle → `<cwd>/.jobscraper` when running from source.
 - [ ] Launching a frozen binary from a different working directory (simulating a Desktop shortcut, Start Menu launch, or another terminal folder) still resolves `.jobscraper/` beside the executable.

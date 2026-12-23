@@ -39,6 +39,10 @@ MAX_AI_BATCH_SIZE = 50
 MIN_AI_TIMEOUT = 5
 MAX_AI_TIMEOUT = 600
 DEFAULT_WEB_PORT = 8765
+DESKTOP_THEMES: tuple[str, ...] = ("system", "dark", "light")
+DESKTOP_LANGUAGES: tuple[str, ...] = ("en", "ar")
+DEFAULT_DESKTOP_THEME = "system"
+DEFAULT_DESKTOP_LANGUAGE = "en"
 DEFAULT_WUZZUF_MAX_NEW_PER_RUN = 200
 MIN_WUZZUF_MAX_NEW_PER_RUN = 1
 MAX_WUZZUF_MAX_NEW_PER_RUN = 1000
@@ -342,6 +346,44 @@ def _parse_wuzzuf_config(data: dict[str, Any]) -> WuzzufSourceConfig:
     )
 
 
+def _parse_desktop_config(data: dict[str, Any]) -> DesktopConfig:
+    if "desktop" not in data:
+        return DesktopConfig()
+    raw = data["desktop"]
+    if raw is None:
+        return DesktopConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("config.json `desktop` must be an object")
+
+    theme = raw.get("theme", DEFAULT_DESKTOP_THEME)
+    if not isinstance(theme, str):
+        raise ConfigError("config.json desktop.theme must be a string")
+
+    language = raw.get("language", DEFAULT_DESKTOP_LANGUAGE)
+    if not isinstance(language, str):
+        raise ConfigError("config.json desktop.language must be a string")
+
+    raw_dir = raw.get("data_dir", None)
+    if raw_dir is not None and not isinstance(raw_dir, str):
+        raise ConfigError("config.json desktop.data_dir must be a string or null")
+    data_dir = raw_dir.strip() or None if isinstance(raw_dir, str) else None
+
+    return DesktopConfig(
+        theme=theme.strip(),
+        language=language.strip(),
+        data_dir=data_dir,
+    )
+
+
+@dataclass
+class DesktopConfig:
+    """UI preferences for the optional PySide6 Desktop application."""
+
+    theme: str = DEFAULT_DESKTOP_THEME
+    language: str = DEFAULT_DESKTOP_LANGUAGE
+    data_dir: str | None = None
+
+
 @dataclass
 class Config:
     schema_version: int = CONFIG_VERSION
@@ -361,6 +403,7 @@ class Config:
     web_host: str = "127.0.0.1"
     web_port: int = DEFAULT_WEB_PORT
     wuzzuf: WuzzufSourceConfig = field(default_factory=WuzzufSourceConfig)
+    desktop: DesktopConfig = field(default_factory=DesktopConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -397,6 +440,11 @@ class Config:
                     "work_roles": list(self.wuzzuf.work_roles),
                     "max_experience_years": self.wuzzuf.max_experience_years,
                 }
+            },
+            "desktop": {
+                "theme": self.desktop.theme,
+                "language": self.desktop.language,
+                "data_dir": self.desktop.data_dir,
             },
         }
 
@@ -437,6 +485,7 @@ class Config:
             if isinstance(raw_batch, bool):
                 raise ConfigError("config.json ai.batch_size must be an integer")
             wuzzuf = _parse_wuzzuf_config(data)
+            desktop = _parse_desktop_config(data)
             return cls(
                 schema_version=int(data.get("schema_version", CONFIG_VERSION)),
                 fetch_interval_minutes=int(
@@ -457,6 +506,7 @@ class Config:
                 web_host=str(web.get("host", "127.0.0.1") or "127.0.0.1"),
                 web_port=int(web.get("port", DEFAULT_WEB_PORT)),
                 wuzzuf=wuzzuf,
+                desktop=desktop,
             )
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"invalid config.json: {exc}") from exc
@@ -641,6 +691,28 @@ def validate_config(config: Config, *, require_filter: bool = False) -> None:
         raise ConfigError(
             "sources.wuzzuf.max_experience_years must be a non-negative integer or null"
         )
+    if not isinstance(config.desktop, DesktopConfig):
+        raise ConfigError("desktop must be a DesktopConfig")
+    if (
+        not isinstance(config.desktop.theme, str)
+        or config.desktop.theme not in DESKTOP_THEMES
+    ):
+        allowed = ", ".join(DESKTOP_THEMES)
+        raise ConfigError(
+            f"desktop.theme must be one of: {allowed}"
+        )
+    if (
+        not isinstance(config.desktop.language, str)
+        or config.desktop.language not in DESKTOP_LANGUAGES
+    ):
+        allowed = ", ".join(DESKTOP_LANGUAGES)
+        raise ConfigError(
+            f"desktop.language must be one of: {allowed}"
+        )
+    if config.desktop.data_dir is not None and not isinstance(
+        config.desktop.data_dir, str
+    ):
+        raise ConfigError("desktop.data_dir must be a string or null")
 
     if require_filter:
         if config.filter_mode == "keywords":
@@ -728,12 +800,20 @@ def set_config_value(config: Config, key: str, value: str) -> str | None:
     elif key == "filter.ai_prompt":
         set_filter_prompt(config, value)
         return None
+    elif key == "desktop.theme":
+        config.desktop.theme = value.strip()
+    elif key == "desktop.language":
+        config.desktop.language = value.strip()
+    elif key == "desktop.data_dir":
+        cleaned = value.strip()
+        config.desktop.data_dir = cleaned or None
     else:
         raise ConfigError(
             "unknown setting. Supported: fetch.interval_minutes, classify.when, "
             "filter.mode, filter.keywords, filter.ai_prompt, ai.backend, "
             "ai.base_url, ai.model, ai.binary_path, ai.timeout_seconds, "
-            "ai.batch_size, web.host, web.port, ai.api_key"
+            "ai.batch_size, web.host, web.port, ai.api_key, "
+            "desktop.theme, desktop.language, desktop.data_dir"
         )
     validate_config(config)
     return warning

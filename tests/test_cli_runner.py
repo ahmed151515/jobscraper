@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 
-from jobscraper.cli_runner import CommandResult, find_executable, run_cli_command
+from jobscraper.cli_runner import (
+    CommandResult,
+    bind_cancel_event,
+    find_executable,
+    get_cancel_event,
+    run_cli_command,
+)
 
 
 def test_run_cli_command_injectable_runner_uses_empty_temp_cwd():
@@ -160,3 +167,141 @@ def test_find_executable_explicit_path_and_wrapper_filtering(tmp_path: Path, mon
     else:
         exe.chmod(0o755)
         assert find_executable("", ("agent.exe",)) == exe
+
+
+def test_run_cli_command_returns_cancelled_without_spawning_when_preset():
+    cancel = threading.Event()
+    cancel.set()
+    spawned = False
+
+    def forbid_spawn(*args, **kwargs):
+        nonlocal spawned
+        spawned = True
+        raise AssertionError("Popen must not be called when already cancelled")
+
+    result = run_cli_command(
+        ["agent"],
+        timeout=5.0,
+        popen_factory=forbid_spawn,
+        cancel_event=cancel,
+    )
+
+    assert spawned is False
+    assert result.cancelled is True
+    assert result.timed_out is False
+    assert result.returncode == -1
+
+
+def test_run_cli_command_terminates_process_tree_when_cancelled_mid_run(monkeypatch):
+    kill_calls: list[tuple[list[str], dict]] = []
+
+    def fake_run(cmd, **kwargs):
+        kill_calls.append((cmd, kwargs))
+
+    monkeypatch.setattr("jobscraper.cli_runner.subprocess.run", fake_run)
+    cancel = threading.Event()
+
+    class SlowProc:
+        pid = 54321
+        returncode = None
+
+        def __init__(self, argv, **kwargs):
+            self.calls = 0
+            self.killed = False
+            self.stdin_calls: list[str | None] = []
+
+        def communicate(self, input=None, timeout=None):
+            self.calls += 1
+            self.stdin_calls.append(input)
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired(cmd="slow", timeout=timeout)
+            if self.calls == 2:
+                cancel.set()
+                raise subprocess.TimeoutExpired(cmd="slow", timeout=timeout)
+            self.returncode = -9
+            return "partial-out", "partial-err"
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+    result = run_cli_command(
+        ["slow"],
+        stdin_text="hello",
+        timeout=10.0,
+        popen_factory=SlowProc,
+        cancel_event=cancel,
+    )
+
+    assert result.cancelled is True
+    assert result.timed_out is False
+    assert result.stdout == "partial-out"
+    assert result.stderr == "partial-err"
+    if os.name == "nt":
+        assert len(kill_calls) == 1
+        cmd, kwargs = kill_calls[0]
+        assert cmd == ["taskkill", "/T", "/F", "/PID", "54321"]
+        assert kwargs["creationflags"] == subprocess.CREATE_NO_WINDOW
+
+
+def test_bind_cancel_event_propagates_to_run_cli_command():
+    cancel = threading.Event()
+    assert get_cancel_event() is None
+    with bind_cancel_event(cancel):
+        assert get_cancel_event() is cancel
+        cancel.set()
+        result = run_cli_command(
+            ["agent"],
+            popen_factory=lambda *a, **kw: (_ for _ in ()).throw(
+                AssertionError("should not spawn")
+            ),
+        )
+        assert result.cancelled is True
+    assert get_cancel_event() is None
+
+
+def test_run_cli_command_posix_cancel_calls_killpg(monkeypatch):
+    from types import SimpleNamespace
+
+    killpg_calls: list[tuple[int, int]] = []
+    fake_os = SimpleNamespace(
+        name="posix",
+        getpgid=lambda pid: 777,
+        killpg=lambda pgid, sig: killpg_calls.append((pgid, sig)),
+        environ=os.environ,
+        pathsep=os.pathsep,
+        access=os.access,
+        X_OK=os.X_OK,
+    )
+    monkeypatch.setattr("jobscraper.cli_runner.os", fake_os)
+    cancel = threading.Event()
+
+    class PosixProc:
+        pid = 777
+        returncode = None
+
+        def __init__(self, argv, **kwargs):
+            assert kwargs.get("start_new_session") is True
+            self.calls = 0
+
+        def communicate(self, input=None, timeout=None):
+            self.calls += 1
+            if self.calls == 1:
+                cancel.set()
+                raise subprocess.TimeoutExpired(cmd="slow", timeout=timeout)
+            self.returncode = -9
+            return "", ""
+
+        def kill(self):
+            self.returncode = -9
+
+    result = run_cli_command(
+        ["slow"],
+        timeout=5.0,
+        popen_factory=PosixProc,
+        cancel_event=cancel,
+    )
+
+    assert result.cancelled is True
+    assert len(killpg_calls) == 1
+    assert killpg_calls[0][0] == 777

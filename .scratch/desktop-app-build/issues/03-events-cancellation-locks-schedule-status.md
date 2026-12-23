@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `run_fetch()` and `run_classify()` accept optional `on_event` and `cancel_event` parameters defaulting to `None`; CLI stdout output and behavior stay unchanged when omitted.
 - [ ] `on_event` emits structured dicts shaped `{"kind": "fetch"|"classify", "phase": "start"|"source"|"channel"|"batch"|"post"|"error"|"cancelled"|"done", "message": str, "data": dict}` covering per-Channel progress, Wuzzuf counts (`new`, `skipped_seen`, `filtered_out`), per-batch/per-Post classify outcomes, and errors.

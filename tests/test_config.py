@@ -565,3 +565,85 @@ def test_validate_config_rejects_non_finite_or_negative_delay(bad_delay):
     cfg.wuzzuf.request_delay_seconds = bad_delay
     with pytest.raises(ConfigError):
         validate_config(cfg)
+
+
+def test_legacy_config_omitting_desktop_loads_defaults(app_paths):
+    legacy = {
+        "schema_version": 1,
+        "fetch": {"interval_minutes": 15},
+        "classify": {"when": "on_fetch"},
+        "filter": {
+            "mode": "keywords",
+            "keywords": ["python"],
+            "ai_prompt": "",
+            "version": 1,
+            "fingerprint": "",
+        },
+        "ai": {
+            "backend": "api",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "qwen2.5:7b",
+            "timeout_seconds": 120,
+            "batch_size": 10,
+        },
+        "web": {"host": "127.0.0.1", "port": 8765},
+    }
+    app_paths.root.mkdir(parents=True, exist_ok=True)
+    app_paths.config.write_text(json.dumps(legacy), encoding="utf-8")
+
+    loaded = load_config(app_paths)
+
+    assert loaded.desktop.theme == "system"
+    assert loaded.desktop.language == "en"
+    assert loaded.desktop.data_dir is None
+    assert loaded.to_dict()["desktop"] == {
+        "theme": "system",
+        "language": "en",
+        "data_dir": None,
+    }
+
+
+def test_desktop_config_round_trips_and_validates(app_paths):
+    config = load_config(app_paths, create=True)
+    assert config.desktop.theme == "system"
+    assert config.desktop.language == "en"
+    assert config.desktop.data_dir is None
+
+    set_config_value(config, "desktop.theme", "light")
+    set_config_value(config, "desktop.language", "ar")
+    set_config_value(config, "desktop.data_dir", r"D:\Portable\.jobscraper")
+    save_config(app_paths, config)
+
+    loaded = load_config(app_paths)
+    assert loaded.desktop.theme == "light"
+    assert loaded.desktop.language == "ar"
+    assert loaded.desktop.data_dir == r"D:\Portable\.jobscraper"
+
+    set_config_value(loaded, "desktop.data_dir", "")
+    save_config(app_paths, loaded)
+    assert load_config(app_paths).desktop.data_dir is None
+
+
+@pytest.mark.parametrize(
+    "bad_desktop",
+    [
+        "not-an-object",
+        [],
+        {"theme": "neon"},
+        {"theme": 123},
+        {"language": "fr"},
+        {"language": None},
+        {"data_dir": 42},
+    ],
+)
+def test_invalid_desktop_config_rejected(app_paths, bad_desktop):
+    valid = load_config(app_paths, create=True)
+    original_text = app_paths.config.read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        raw = valid.to_dict()
+        raw["desktop"] = bad_desktop
+        parsed = Config.from_dict(raw)
+        validate_config(parsed)
+
+    assert app_paths.config.read_text(encoding="utf-8") == original_text

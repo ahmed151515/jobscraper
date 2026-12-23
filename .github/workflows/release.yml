@@ -22,15 +22,51 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: windows-x64
+          - name: windows-x64-cli
             os: windows-latest
+            platform: windows
+            kind: cli
+            spec: packaging/jobscraper.spec
+            dist_dir: JobScraper
+            archive_prefix: job-scraper
+            archive_ext: zip
+            install_extra: dev,build
             artifact: job-scraper-windows-x64
-            archive: job-scraper-*-windows-x64.zip
+            archive_glob: job-scraper-*-windows-x64.zip
           # Build on 22.04 for an older glibc baseline.
-          - name: linux-x64
+          - name: linux-x64-cli
             os: ubuntu-22.04
+            platform: linux
+            kind: cli
+            spec: packaging/jobscraper.spec
+            dist_dir: JobScraper
+            archive_prefix: job-scraper
+            archive_ext: tar.gz
+            install_extra: dev,build
             artifact: job-scraper-linux-x64
-            archive: job-scraper-*-linux-x64.tar.gz
+            archive_glob: job-scraper-*-linux-x64.tar.gz
+          - name: windows-x64-desktop
+            os: windows-latest
+            platform: windows
+            kind: desktop
+            spec: packaging/jobscraper_desktop.spec
+            dist_dir: JobScraperDesktop
+            archive_prefix: job-scraper-desktop
+            archive_ext: zip
+            install_extra: dev,build-desktop
+            artifact: job-scraper-desktop-windows-x64
+            archive_glob: job-scraper-desktop-*-windows-x64.zip
+          - name: linux-x64-desktop
+            os: ubuntu-22.04
+            platform: linux
+            kind: desktop
+            spec: packaging/jobscraper_desktop.spec
+            dist_dir: JobScraperDesktop
+            archive_prefix: job-scraper-desktop
+            archive_ext: tar.gz
+            install_extra: dev,build-desktop
+            artifact: job-scraper-desktop-linux-x64
+            archive_glob: job-scraper-desktop-*-linux-x64.tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -41,18 +77,42 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install Linux runtime library
+      - name: Verify release tag version
+        run: python packaging/verify_archive.py --tag "${{ github.ref_name }}" --check-versions-only
+
+      - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libmagic1
+          if [ "${{ matrix.kind }}" = "desktop" ]; then
+            sudo apt-get install -y \
+              libegl1 \
+              libxkbcommon-x11-0 \
+              libxcb-cursor0 \
+              libxcb-icccm4 \
+              libxcb-image0 \
+              libxcb-keysyms1 \
+              libxcb-randr0 \
+              libxcb-render-util0 \
+              libxcb-shape0 \
+              libxcb-xinerama0 \
+              libxcb-xfixes0
+          fi
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,build]"
+          python -m pip install -e ".[${{ matrix.install_extra }}]"
 
-      - name: Run tests
+      - name: Run CLI and core tests
+        if: matrix.kind == 'cli'
+        run: python -m pytest -q --ignore-glob="tests/test_desktop_*.py"
+
+      - name: Run full tests (including Desktop offscreen)
+        if: matrix.kind == 'desktop'
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
 
       - name: Read version from tag
@@ -60,61 +120,99 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ARCHIVE_NAME=${{ matrix.archive_prefix }}-${version}-${{ matrix.platform }}-x64.${{ matrix.archive_ext }}" >> "$GITHUB_ENV"
 
-      - name: Build executable
-        run: python -m PyInstaller --noconfirm --clean packaging/jobscraper.spec
+      - name: Build bundle
+        run: python -m PyInstaller --noconfirm --clean "${{ matrix.spec }}"
+
+      - name: Check bundled libmagic on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          internal="dist/${{ matrix.dist_dir }}/_internal"
+          echo "libmagic candidates in $internal:"
+          find "$internal" -maxdepth 2 \( -name "libmagic*" -o -name "magic.mgc" \) -ls || true
 
       - name: Smoke test Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $reported = & .\dist\JobScraper\js.exe --version
+          $dist = Join-Path "dist" "${{ matrix.dist_dir }}"
+          $js = Join-Path $dist "js.exe"
+          $jsw = Join-Path $dist "jsw.exe"
+          $reported = & $js --version
           if ($reported -ne "js $env:VERSION") {
             throw "Version mismatch: expected js $env:VERSION, got $reported"
           }
-          & .\dist\JobScraper\js.exe --help | Out-Null
-          $temp = Join-Path $env:RUNNER_TEMP "jobscraper-smoke"
-          & .\dist\JobScraper\js.exe --data-dir $temp init | Out-Null
-          & .\dist\JobScraper\js.exe --data-dir $temp status | Out-Null
-          if (-not (Test-Path .\dist\JobScraper\jsw.exe)) {
-            throw "Missing windowless launcher: .\dist\JobScraper\jsw.exe"
+          & $js --help | Out-Null
+          $temp = Join-Path $env:RUNNER_TEMP "jobscraper-smoke-${{ matrix.kind }}"
+          & $js --data-dir $temp init | Out-Null
+          & $js --data-dir $temp status | Out-Null
+          if (-not (Test-Path $jsw)) {
+            throw "Missing windowless launcher: $jsw"
           }
-          $tempW = Join-Path $env:RUNNER_TEMP "jobscraper-smoke-windowless"
-          $proc = Start-Process -FilePath .\dist\JobScraper\jsw.exe -ArgumentList @("--data-dir", "`"$tempW`"", "init") -Wait -PassThru
+          $tempW = Join-Path $env:RUNNER_TEMP "jobscraper-smoke-windowless-${{ matrix.kind }}"
+          $proc = Start-Process -FilePath $jsw -ArgumentList @("--data-dir", "`"$tempW`"", "init") -Wait -PassThru
           if ($proc.ExitCode -ne 0) {
             throw "jsw.exe init failed with exit code $($proc.ExitCode)"
           }
           if (-not (Test-Path (Join-Path $tempW "logs\console-output.log"))) {
             throw "jsw.exe did not create logs\console-output.log"
           }
+          if ("${{ matrix.kind }}" -eq "desktop") {
+            $desktop = Join-Path $dist "JobScraperDesktop.exe"
+            if (-not (Test-Path $desktop)) {
+              throw "Missing Desktop executable: $desktop"
+            }
+            $tempD = Join-Path $env:RUNNER_TEMP "jobscraper-smoke-desktop"
+            $env:QT_QPA_PLATFORM = "offscreen"
+            $dproc = Start-Process -FilePath $desktop -ArgumentList @("--smoke-test", "--data-dir", "`"$tempD`"") -Wait -PassThru
+            if ($dproc.ExitCode -ne 0) {
+              throw "JobScraperDesktop.exe --smoke-test failed with exit code $($dproc.ExitCode)"
+            }
+            $dbPath = Join-Path $tempD "data.db"
+            if (-not (Test-Path $dbPath)) {
+              throw "Desktop --smoke-test did not create $dbPath"
+            }
+          }
 
       - name: Smoke test Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          test "$(./dist/JobScraper/js --version)" = "js $VERSION"
-          ./dist/JobScraper/js --help > /dev/null
+          dist="dist/${{ matrix.dist_dir }}"
+          test "$("$dist/js" --version)" = "js $VERSION"
+          "$dist/js" --help > /dev/null
           temp="$(mktemp -d)"
-          ./dist/JobScraper/js --data-dir "$temp" init > /dev/null
-          ./dist/JobScraper/js --data-dir "$temp" status > /dev/null
+          "$dist/js" --data-dir "$temp" init > /dev/null
+          "$dist/js" --data-dir "$temp" status > /dev/null
+          if [ "${{ matrix.kind }}" = "desktop" ]; then
+            test -x "$dist/JobScraperDesktop"
+            temp_desktop="$(mktemp -d)"
+            QT_QPA_PLATFORM=offscreen "$dist/JobScraperDesktop" --smoke-test --data-dir "$temp_desktop"
+            test -f "$temp_desktop/data.db"
+          fi
 
       - name: Archive Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/JobScraper -DestinationPath "job-scraper-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path "dist/${{ matrix.dist_dir }}" -DestinationPath "$env:ARCHIVE_NAME"
 
       - name: Archive Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          tar -czf "job-scraper-$VERSION-linux-x64.tar.gz" -C dist JobScraper
+          tar -czf "$ARCHIVE_NAME" -C dist "${{ matrix.dist_dir }}"
+
+      - name: Guard archive contents and version
+        run: python packaging/verify_archive.py --tag "${{ github.ref_name }}" --archive "${{ env.ARCHIVE_NAME }}" --kind "${{ matrix.kind }}"
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.archive }}
+          path: ${{ matrix.archive_glob }}
           if-no-files-found: error
           retention-days: 7
 

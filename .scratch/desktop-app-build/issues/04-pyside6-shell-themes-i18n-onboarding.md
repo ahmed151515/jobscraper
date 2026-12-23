@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `PySide6-Essentials` is added as an optional dependency group (`desktop` / `build-desktop`); running CLI commands never imports `PySide6`.
 - [ ] Desktop preferences (`theme`: `"system"` | `"dark"` | `"light"`, `language`: `"en"` | `"ar"`, optional explicit data-dir override) persist cleanly in `config.json` with safe defaults (`"system"`, `"en"`) for legacy configs.

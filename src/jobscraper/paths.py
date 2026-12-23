@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -143,14 +144,51 @@ def _import_legacy(root: Path) -> None:
 def default_data_root() -> Path:
     """Return the data directory.
 
-    The default stays inside the folder where `js` is started, so the session,
-    database, config, and logs travel with the project. Override it with
-    `--data-dir` or `JOBSCRAPER_DATA_DIR`.
+    Precedence:
+    1. ``JOBSCRAPER_DATA_DIR`` (CLI callers pass ``--data-dir`` to ``AppPaths.create``).
+    2. ``<executable_dir>/.jobscraper`` when running as a frozen portable bundle.
+    3. ``<cwd>/.jobscraper`` when running from source.
     """
     override = os.environ.get("JOBSCRAPER_DATA_DIR")
     if override:
         return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / DATA_DIR_NAME
     return Path.cwd() / DATA_DIR_NAME
+
+
+def is_data_dir_writable(path: Path) -> bool:
+    """Return True if ``path`` (or its nearest existing ancestor) is writable.
+
+    Nonexistent parent directories are not created, and the temporary probe file
+    is always removed.
+    """
+    target = Path(path).expanduser().resolve()
+    probe_dir: Path | None = None
+    for candidate in (target, *target.parents):
+        if candidate.exists():
+            if not candidate.is_dir():
+                return False
+            probe_dir = candidate
+            break
+    if probe_dir is None:
+        return False
+
+    tmp_path: str | None = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".jobscraper-write-test-", dir=str(probe_dir)
+        )
+        os.close(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 @dataclass(frozen=True)
@@ -181,6 +219,10 @@ class AppPaths:
     @property
     def secrets(self) -> Path:
         return self.root / "secrets.json"
+
+    @property
+    def instance_id(self) -> Path:
+        return self.root / "instance_id"
 
     @property
     def data_db(self) -> Path:

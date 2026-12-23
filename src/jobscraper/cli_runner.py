@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 _WINDOWS_WRAPPER_SUFFIXES = frozenset({".cmd", ".ps1", ".bat"})
+_CANCEL_POLL_INTERVAL = 0.05
+_ACTIVE_CANCEL_EVENT: contextvars.ContextVar[threading.Event | None] = (
+    contextvars.ContextVar("jobscraper_cli_cancel_event", default=None)
+)
 
 
 @dataclass(frozen=True)
@@ -21,6 +28,24 @@ class CommandResult:
     stdout: str
     stderr: str
     timed_out: bool = False
+    cancelled: bool = False
+
+
+def get_cancel_event() -> threading.Event | None:
+    """Return the cancel event bound to the current execution context, if any."""
+    return _ACTIVE_CANCEL_EVENT.get()
+
+
+@contextlib.contextmanager
+def bind_cancel_event(
+    cancel_event: threading.Event | None,
+) -> Iterator[None]:
+    """Bind a ``threading.Event`` so nested ``run_cli_command`` calls observe it."""
+    token = _ACTIVE_CANCEL_EVENT.set(cancel_event)
+    try:
+        yield
+    finally:
+        _ACTIVE_CANCEL_EVENT.reset(token)
 
 
 SubprocessRunner = Callable[..., CommandResult]
@@ -110,7 +135,8 @@ def _terminate_process_tree(proc: Any) -> None:
             pass
     elif os.name != "nt" and pid is not None:
         try:
-            os.killpg(os.getpgid(pid), signal.SIGKILL)
+            sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+            os.killpg(os.getpgid(pid), sig)
         except (OSError, ProcessLookupError):
             pass
     try:
@@ -128,9 +154,22 @@ def run_cli_command(
     cwd: str | Path | None = None,
     runner: SubprocessRunner | None = None,
     popen_factory: Callable[..., Any] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> CommandResult:
     """Run a CLI command safely with closed UTF-8 stdin, separate pipes, and tree-kill timeout."""
     args = list(argv)
+    effective_cancel = (
+        cancel_event if cancel_event is not None else _ACTIVE_CANCEL_EVENT.get()
+    )
+    if effective_cancel is not None and effective_cancel.is_set():
+        return CommandResult(
+            returncode=-1,
+            stdout="",
+            stderr="Cancelled by user",
+            timed_out=False,
+            cancelled=True,
+        )
+
     with contextlib.ExitStack() as stack:
         if cwd is None:
             workdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="jobscraper-cli-")))
@@ -165,23 +204,69 @@ def run_cli_command(
 
         factory = popen_factory or subprocess.Popen
         proc = factory(args, **popen_kwargs)
-        try:
-            stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout)
-            return CommandResult(
-                returncode=int(proc.returncode or 0),
-                stdout=stdout or "",
-                stderr=stderr or "",
-                timed_out=False,
-            )
-        except subprocess.TimeoutExpired:
-            _terminate_process_tree(proc)
+
+        if effective_cancel is None:
             try:
-                stdout, stderr = proc.communicate(timeout=5.0)
-            except (subprocess.TimeoutExpired, OSError):
-                stdout, stderr = "", ""
-            return CommandResult(
-                returncode=int(proc.returncode) if proc.returncode is not None else -1,
-                stdout=stdout or "",
-                stderr=stderr or "",
-                timed_out=True,
-            )
+                stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout)
+                return CommandResult(
+                    returncode=int(proc.returncode or 0),
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    timed_out=False,
+                )
+            except subprocess.TimeoutExpired:
+                _terminate_process_tree(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=5.0)
+                except (subprocess.TimeoutExpired, OSError):
+                    stdout, stderr = "", ""
+                return CommandResult(
+                    returncode=int(proc.returncode) if proc.returncode is not None else -1,
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    timed_out=True,
+                )
+
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        pending_input: str | None = stdin_text
+        while True:
+            if effective_cancel.is_set():
+                _terminate_process_tree(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=5.0)
+                except (subprocess.TimeoutExpired, OSError):
+                    stdout, stderr = "", ""
+                return CommandResult(
+                    returncode=int(proc.returncode) if proc.returncode is not None else -1,
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    timed_out=False,
+                    cancelled=True,
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _terminate_process_tree(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=5.0)
+                except (subprocess.TimeoutExpired, OSError):
+                    stdout, stderr = "", ""
+                return CommandResult(
+                    returncode=int(proc.returncode) if proc.returncode is not None else -1,
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    timed_out=True,
+                    cancelled=False,
+                )
+            slice_timeout = min(_CANCEL_POLL_INTERVAL, remaining)
+            try:
+                stdout, stderr = proc.communicate(input=pending_input, timeout=slice_timeout)
+                return CommandResult(
+                    returncode=int(proc.returncode or 0),
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    timed_out=False,
+                    cancelled=False,
+                )
+            except subprocess.TimeoutExpired:
+                pending_input = None
+                continue

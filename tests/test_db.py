@@ -151,9 +151,9 @@ def test_upgrade_v1_to_v2_preserves_whatsapp_data_and_is_idempotent(tmp_path):
     database.initialize()
     database.initialize()  # idempotent repeat startup
 
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION == 3
     with database.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -164,6 +164,7 @@ def test_upgrade_v1_to_v2_preserves_whatsapp_data_and_is_idempotent(tmp_path):
         post = dict(conn.execute("SELECT * FROM posts").fetchone())
         assert post["content"] == "Senior Python Engineer"
         assert post["reviewed_at"] == 1700000020
+        assert post["review_outcome"] == "applied"
         for col in (
             "title",
             "company",
@@ -412,7 +413,7 @@ def test_observed_source_values_returns_distinct_values_scoped_to_source(db):
         "cities": ["Alexandria", "Cairo"],
         "work_modes": ["hybrid", "remote"],
         "career_levels": ["Entry Level", "Experienced"],
-        "work_types": ["Full Time", "Part Time"],
+        "work_types": ["full_time", "part_time"],
         "work_roles": [
             "Accounting/Finance",
             "Engineering - Telecom/Technology",

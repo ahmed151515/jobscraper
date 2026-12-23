@@ -36,8 +36,9 @@ Fetching and classification are separate. `js fetch` can classify immediately, o
 
 | Use case | Requirements |
 |---|---|
-| Prebuilt Windows build | Windows x64 |
-| Prebuilt Linux build | Linux x64, `libmagic1`; the build targets Ubuntu 22.04 / glibc 2.35+ |
+| Prebuilt Windows CLI or Desktop | Windows x64 |
+| Prebuilt Linux CLI | Linux x64, `libmagic1` (until clean-container bundling is verified); targets Ubuntu 22.04 / glibc 2.35+ |
+| Prebuilt Linux Desktop | Linux x64, `libmagic1`, and Qt XCB libs (e.g. `libxcb-cursor0`, `libxkbcommon-x11-0`, `libegl1`); targets Ubuntu 22.04 / glibc 2.35+ |
 | Source install | Python 3.11+ on Windows or Linux |
 | WhatsApp | An account that already follows the Channels you want to collect |
 
@@ -47,25 +48,44 @@ Fetching and classification are separate. `js fetch` can classify immediately, o
 
 ### Prebuilt release (recommended)
 
-Download the latest release for your platform from GitHub Releases.
+Download the latest release for your platform from GitHub Releases. Each version tag publishes **four portable archives** (without `v` in the filename):
+
+| Archive | Contents |
+|---|---|
+| `job-scraper-X.Y.Z-windows-x64.zip` | Lean CLI (`JobScraper\js.exe`, `jsw.exe`, `_internal\`) — no Qt |
+| `job-scraper-X.Y.Z-linux-x64.tar.gz` | Lean CLI (`JobScraper/js`, `_internal/`) — no Qt |
+| `job-scraper-desktop-X.Y.Z-windows-x64.zip` | Desktop + CLI sharing one `_internal\` (`JobScraperDesktop\JobScraperDesktop.exe`, `js.exe`, `jsw.exe`, `_internal\`) |
+| `job-scraper-desktop-X.Y.Z-linux-x64.tar.gz` | Desktop + CLI sharing one `_internal/` (`JobScraperDesktop/JobScraperDesktop`, `js`, `_internal/`) |
 
 **Windows**
 
-1. Download `job-scraper-vX.Y.Z-windows-x64.zip`.
-2. Unzip it.
-3. Run `JobScraper\js.exe`.
+1. Download `job-scraper-desktop-X.Y.Z-windows-x64.zip` (or the lean CLI `job-scraper-X.Y.Z-windows-x64.zip`).
+2. Extract it to a writable folder.
+3. Run `JobScraperDesktop\JobScraperDesktop.exe` (or `JobScraper\js.exe`).
 
 **Linux**
 
-1. Download `job-scraper-vX.Y.Z-linux-x64.tar.gz`.
-2. Extract it.
-3. Install `libmagic1` if it is missing:
+1. Download `job-scraper-desktop-X.Y.Z-linux-x64.tar.gz` (or the lean CLI `job-scraper-X.Y.Z-linux-x64.tar.gz`).
+2. Extract it to a writable folder.
+3. Install `libmagic1` if it is missing (and Qt XCB runtime libs for Desktop):
    ```bash
    sudo apt install libmagic1
+   # Desktop only (X11/XCB):
+   sudo apt install libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+     libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+     libxcb-shape0 libxcb-xinerama0 libxcb-xfixes0
    ```
-4. Run `JobScraper/js`.
+   Linux archives attempt to bundle `libmagic.so.1` + `magic.mgc` via a `MAGIC` runtime hook, but keep `libmagic1` installed until clean-container verification confirms zero system dependency.
+4. Run `JobScraperDesktop/JobScraperDesktop` (or `JobScraper/js`).
 
-Keep the whole `JobScraper` directory together. `_internal` contains the Python runtime and the native `neonize` library. The executables are unsigned, so Windows SmartScreen may warn on first launch. The current release is portable; there is no Windows installer yet.
+Keep the whole `JobScraper` or `JobScraperDesktop` directory together. `_internal` contains the Python runtime and native libraries (`neonize`, and `PySide6-Essentials` in Desktop builds).
+
+**Portability & upgrading (copy-paste):**
+- Frozen bundles store and read `.jobscraper/` **beside the executable** (never the shell working directory), unless overridden with `--data-dir` or `JOBSCRAPER_DATA_DIR`.
+- To upgrade, extract the new release folder and copy your existing `.jobscraper/` folder into it (back up `.jobscraper/data.db` first). Schema migrations run automatically after a rolling backup.
+- Your saved AI API key is stored in the OS credential store under `.jobscraper/instance_id` (`jobscraper:<instance_id>`), so moving or copy-paste upgrading on the **same PC** preserves the key automatically. On a **different PC**, re-enter the API key because OS keyrings do not roam across machines.
+- If you move the portable folder on Windows/Linux, reopen Desktop or run `js schedule install` to update the OS schedule to the new executable path.
+- **Unsigned binaries:** The executables are not code-signed, so Windows SmartScreen may show a warning on first launch (**More info > Run anyway** only if downloaded from a trusted release). There is no installer yet.
 
 ### From source
 
@@ -266,13 +286,14 @@ Scheduled runs start without a console (`JobScraper\jsw.exe` for prebuilt Window
 
 ## Data
 
-By default, everything lives in `.jobscraper/` in the folder where you run `js`. `config.json` is the single source of truth for settings; SQLite stores data only.
+By default, frozen bundles store everything in `.jobscraper/` **beside the executable** (even when launched from a shortcut or another working directory). Source installs use `.jobscraper/` in the current working directory. `config.json` is the single source of truth for settings; SQLite stores data only.
 
 | Path | Purpose |
 |---|---|
-| `config.json` | Non-secret settings: interval, classification timing, Filter, AI endpoint, web bind |
-| `secrets.json` | Optional AI API key |
-| `data.db` | Posts, classifications, review state, and run history |
+| `config.json` | Non-secret settings: interval, classification timing, Filter, AI endpoint, desktop theme/language, web bind |
+| `instance_id` | Non-secret random ID used to scope OS keyring entries across portable folder moves on the same PC |
+| `secrets.json` | Legacy plain-text AI API key file (if migrated, delete after confirming keyring storage) |
+| `data.db` | Posts, classifications, review outcomes, and run history |
 | `whatsapp-session.db` | Linked WhatsApp session |
 | `logs/` | Logs and scheduled-run console output |
 | `locks/` | Process locks |

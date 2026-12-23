@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 06, 07, 08, 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Existing CLI PyInstaller spec stays lean (zero `PySide6` modules/binaries), outputting `js.exe` + `jsw.exe` + `_internal/` on Windows and `js` + `_internal/` on Linux (`ubuntu-22.04`).
 - [ ] New Desktop PyInstaller spec builds `JobScraperDesktop` + `js` (+ `jsw.exe` on Windows) sharing one `_internal/` directory, collecting `PySide6-Essentials`, SVG icons, translation/migration/skill assets, and excluding unused Qt modules (`QtWebEngine`, `QtQml`, `QtQuick`, `Qt3D`, `QtMultimedia`, `QtSql`, `pytest`).

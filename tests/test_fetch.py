@@ -627,3 +627,203 @@ def test_run_fetch_forwards_filtered_out_count_from_summary(
     parsed = json.loads(db.latest_fetch_run()["sources_json"])
     assert parsed["wuzzuf"]["filtered_out"] == 5
     assert "filtered" not in parsed["wuzzuf"]
+
+
+def test_run_fetch_emits_structured_events_for_whatsapp_and_wuzzuf(
+    app_paths, config, db
+):
+    config.wuzzuf.enabled = True
+    db.sync_channels([ChannelInfo("a@newsletter", "Channel A")])
+    db.set_channel_enabled("a@newsletter", True)
+    fake = FakeSession({0: _items(1, 2)})
+    events: list[dict] = []
+
+    def fake_wuzzuf(database, wuzzuf_cfg):
+        return WuzzufFetchSummary(
+            new_posts=3, skipped_seen=4, filtered_out=5, fetched=12, completed=True
+        )
+
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        wuzzuf_runner=fake_wuzzuf,
+        on_event=events.append,
+    )
+
+    assert result.new_posts == 5
+    for event in events:
+        assert set(event.keys()) == {"kind", "phase", "message", "data"}
+        assert event["kind"] == "fetch"
+        assert event["phase"] in {"start", "source", "channel", "error", "cancelled", "done"}
+        assert isinstance(event["message"], str)
+        assert isinstance(event["data"], dict)
+
+    assert events[0]["phase"] == "start"
+    assert events[-1]["phase"] == "done"
+
+    channel_done = [
+        e for e in events if e["phase"] == "channel" and e["data"].get("status") == "done"
+    ]
+    assert len(channel_done) == 1
+    assert channel_done[0]["data"]["jid"] == "a@newsletter"
+    assert channel_done[0]["data"]["name"] == "Channel A"
+    assert channel_done[0]["data"]["new"] == 2
+    assert channel_done[0]["data"]["fetched"] == 2
+
+    wuzzuf_done = [
+        e
+        for e in events
+        if e["phase"] == "source"
+        and e["data"].get("source") == "wuzzuf"
+        and e["data"].get("status") == "done"
+    ]
+    assert len(wuzzuf_done) == 1
+    assert wuzzuf_done[0]["data"]["new"] == 3
+    assert wuzzuf_done[0]["data"]["skipped_seen"] == 4
+    assert wuzzuf_done[0]["data"]["filtered_out"] == 5
+
+
+def test_run_fetch_emits_error_events_on_source_failure(app_paths, config, db):
+    config.wuzzuf.enabled = True
+    db.sync_channels([ChannelInfo("a@newsletter", "Channel A")])
+    db.set_channel_enabled("a@newsletter", True)
+    fake = FakeSession({0: _items(1, 1)})
+    events: list[dict] = []
+
+    def failing_wuzzuf(database, wuzzuf_cfg):
+        raise SourceError("HTTP 429 rate limited")
+
+    run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        wuzzuf_runner=failing_wuzzuf,
+        on_event=events.append,
+    )
+
+    errors = [e for e in events if e["phase"] == "error"]
+    assert len(errors) == 1
+    assert errors[0]["data"]["source"] == "wuzzuf"
+    assert "429" in errors[0]["message"]
+
+
+def test_run_fetch_cancel_between_pages_preserves_saved_posts_and_cursor(
+    app_paths, config, db
+):
+    config.wuzzuf.enabled = False
+    db.sync_channels([ChannelInfo("a@newsletter", "Channel A")])
+    db.set_channel_enabled("a@newsletter", True)
+    db.save_page(
+        "a@newsletter",
+        [FetchedItem("a@newsletter", number, "", False) for number in range(1, 6)],
+        fetched_at=123,
+    )
+    cancel = threading.Event()
+    events: list[dict] = []
+
+    class CancellingSession(FakeSession):
+        def fetch_page(self, channel_jid: str, count: int, before: int):
+            page = super().fetch_page(channel_jid, count, before)
+            if before == 0:
+                cancel.set()
+            return page
+
+    fake = CancellingSession({0: _items(6, 55), 6: _items(1, 50)})
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        on_event=events.append,
+        cancel_event=cancel,
+    )
+
+    assert fake.calls == [0]
+    assert result.new_posts == 50
+    assert result.message == "Cancelled by user"
+    assert db.counts().pending == 50
+    # Cursor must NOT advance ahead of unfetched older page!
+    channel = db.list_channels()[0]
+    assert channel["last_server_id"] == 5
+    run = db.latest_fetch_run()
+    assert run["status"] == "error"
+    assert run["error"] == "Cancelled by user"
+    assert events[-1]["phase"] == "cancelled"
+    assert events[-1]["message"] == "Cancelled by user"
+
+
+def test_run_fetch_cancel_between_channels_skips_remaining_and_wuzzuf(
+    app_paths, config, db
+):
+    config.wuzzuf.enabled = True
+    db.sync_channels(
+        [
+            ChannelInfo("a@newsletter", "Channel A"),
+            ChannelInfo("b@newsletter", "Channel B"),
+        ]
+    )
+    db.set_channel_enabled("a@newsletter", True)
+    db.set_channel_enabled("b@newsletter", True)
+    cancel = threading.Event()
+    wuzzuf_called = False
+    channels_fetched: list[str] = []
+    events: list[dict] = []
+
+    class ChannelCancelSession(FakeSession):
+        def fetch_page(self, channel_jid: str, count: int, before: int):
+            channels_fetched.append(channel_jid)
+            return super().fetch_page(channel_jid, count, before)
+
+    def on_event(event: dict):
+        events.append(event)
+        if (
+            event["phase"] == "channel"
+            and event["data"].get("status") == "done"
+            and event["data"].get("jid") == "a@newsletter"
+        ):
+            cancel.set()
+
+    def fake_wuzzuf(database, wuzzuf_cfg):
+        nonlocal wuzzuf_called
+        wuzzuf_called = True
+        return WuzzufFetchSummary()
+
+    fake = ChannelCancelSession({0: _items(1, 2)})
+    result = run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+        wuzzuf_runner=fake_wuzzuf,
+        on_event=on_event,
+        cancel_event=cancel,
+    )
+
+    assert channels_fetched == ["a@newsletter"]
+    assert wuzzuf_called is False
+    assert result.channels_ok == 1
+    assert result.message == "Cancelled by user"
+    assert db.latest_fetch_run()["status"] == "error"
+    assert db.latest_fetch_run()["error"] == "Cancelled by user"
+    assert events[-1]["phase"] == "cancelled"
+
+
+def test_run_fetch_omitting_on_event_keeps_stdout_unchanged(
+    app_paths, config, db, capsys
+):
+    db.sync_channels([ChannelInfo("a@newsletter", "Channel A")])
+    db.set_channel_enabled("a@newsletter", True)
+    fake = FakeSession({0: _items(1, 2)})
+
+    run_fetch(
+        app_paths,
+        config,
+        db,
+        session_factory=lambda *args, **kwargs: fake,
+    )
+
+    captured = capsys.readouterr()
+    assert captured.out == "[1/1] Channel A: 2 new, 2 fetched\n"

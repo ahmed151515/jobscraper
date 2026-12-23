@@ -216,3 +216,71 @@ def test_git_ignores_uses_create_no_window_on_windows(tmp_path, monkeypatch):
 
     assert paths_module._git_ignores(project, target) is True
     assert captured["kwargs"]["creationflags"] == subprocess.CREATE_NO_WINDOW
+
+
+def test_default_data_root_precedence_for_frozen_bundle(tmp_path, monkeypatch):
+    bundle_dir = tmp_path / "portable-app"
+    bundle_dir.mkdir()
+    fake_exe = bundle_dir / "JobScraperDesktop.exe"
+    fake_exe.write_bytes(b"")
+    other_cwd = tmp_path / "shortcut-cwd"
+    other_cwd.mkdir()
+    env_dir = tmp_path / "env-override"
+
+    monkeypatch.delenv("JOBSCRAPER_DATA_DIR", raising=False)
+    monkeypatch.setattr(paths_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(paths_module.sys, "executable", str(fake_exe))
+    monkeypatch.chdir(other_cwd)
+
+    assert paths_module.default_data_root() == (bundle_dir / ".jobscraper").resolve()
+    assert paths_module.AppPaths.create(import_legacy=False).root == (
+        bundle_dir / ".jobscraper"
+    ).resolve()
+
+    monkeypatch.setenv("JOBSCRAPER_DATA_DIR", str(env_dir))
+    assert paths_module.default_data_root() == env_dir
+    assert paths_module.AppPaths.create(import_legacy=False).root == env_dir.resolve()
+
+    explicit_dir = tmp_path / "explicit-cli-dir"
+    assert paths_module.AppPaths.create(explicit_dir, import_legacy=False).root == (
+        explicit_dir.resolve()
+    )
+
+
+def test_default_data_root_uses_cwd_when_running_from_source(tmp_path, monkeypatch):
+    work_dir = tmp_path / "workspace"
+    work_dir.mkdir()
+
+    monkeypatch.delenv("JOBSCRAPER_DATA_DIR", raising=False)
+    monkeypatch.setattr(paths_module.sys, "frozen", False, raising=False)
+    monkeypatch.chdir(work_dir)
+
+    assert paths_module.default_data_root() == (work_dir / ".jobscraper").resolve()
+
+
+def test_is_data_dir_writable_handles_existing_missing_file_and_readonly(
+    tmp_path, monkeypatch
+):
+    existing = tmp_path / "existing-dir"
+    existing.mkdir()
+    assert paths_module.is_data_dir_writable(existing) is True
+    assert list(existing.iterdir()) == []
+
+    missing_nested = tmp_path / "not-yet" / "deep" / ".jobscraper"
+    assert paths_module.is_data_dir_writable(missing_nested) is True
+    assert not (tmp_path / "not-yet").exists()
+
+    not_a_dir = tmp_path / "plain-file"
+    not_a_dir.write_text("hi", encoding="utf-8")
+    assert paths_module.is_data_dir_writable(not_a_dir) is False
+
+    blocked_parent = tmp_path / "blocked"
+    blocked_parent.mkdir()
+    blocked_child = blocked_parent / "sub" / ".jobscraper"
+
+    def deny_mkstemp(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(paths_module.tempfile, "mkstemp", deny_mkstemp)
+    assert paths_module.is_data_dir_writable(blocked_child) is False
+    assert not (blocked_parent / "sub").exists()

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Sidebar displays live counts for `Unreviewed`, `Applied`, `Dismissed (You)`, `Rejected (AI)`, `Failed`, and `Pending` wired to DB counts.
 - [ ] Topbar stays focused on Search (`Ctrl+K`), `Source` filter (`All`, `Wuzzuf`, `WhatsApp`, or individual Channels), `Work mode` filter, `Fetch`, and `Classify` — with zero Theme or Language controls in the topbar.

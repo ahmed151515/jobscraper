@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Mode selector switches dynamically between `AI mode` and `Keyword mode` (include-only list), hiding the inactive mode's editor while preserving its stored value in `config.json`.
 - [ ] Exposes global `ai.batch_size` (`1..50`), global `ai.timeout_seconds` (`5..600`), and `classify.when` (`manual` / `on_fetch`). Explicitly selecting a CLI backend while `classify.when` is `on_fetch` applies the existing quota-burn protection (`manual` + clear warning).

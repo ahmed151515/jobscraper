@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Migration `003` upgrades schema v2 → v3 idempotently inside a transaction, taking a rolling backup first on existing v2 databases, adding:
   - `posts.review_outcome TEXT CHECK (review_outcome IN ('applied', 'dismissed'))` (migrating existing `reviewed_at IS NOT NULL` rows to `'applied'`).

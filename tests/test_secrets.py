@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
+import uuid
 
 import pytest
 
@@ -32,7 +34,7 @@ class FakeKeyring:
         del self.store[(service_name, username)]
 
 
-def test_keyring_save_read_delete_scoped_by_data_dir(tmp_path, monkeypatch):
+def test_keyring_save_read_delete_scoped_by_instance_id(tmp_path, monkeypatch):
     monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
     backend = FakeKeyring()
     paths_a = AppPaths.create(tmp_path / "project-a" / ".jobscraper")
@@ -46,16 +48,90 @@ def test_keyring_save_read_delete_scoped_by_data_dir(tmp_path, monkeypatch):
     assert not paths_a.secrets.exists()
     assert not paths_b.secrets.exists()
 
-    expected_a = hashlib.sha256(str(paths_a.root.resolve()).encode("utf-8")).hexdigest()[:16]
-    assert expected_a in keyring_service_name(paths_a)
-    assert keyring_service_name(paths_a) != keyring_service_name(paths_b)
-    assert backend.store[(keyring_service_name(paths_a), API_KEY_ACCOUNT)] == "key-a"
+    instance_a = paths_a.instance_id.read_text(encoding="utf-8").strip()
+    instance_b = paths_b.instance_id.read_text(encoding="utf-8").strip()
+    assert str(uuid.UUID(instance_a)) == instance_a
+    assert str(uuid.UUID(instance_b)) == instance_b
+    assert instance_a != instance_b
+    assert keyring_service_name(paths_a) == f"jobscraper:{instance_a}"
+    assert keyring_service_name(paths_b) == f"jobscraper:{instance_b}"
+    assert backend.store[(f"jobscraper:{instance_a}", API_KEY_ACCOUNT)] == "key-a"
 
     save_api_key(paths_a, "", backend=backend)
     assert get_api_key(paths_a, backend=backend) == ""
     assert get_api_key(paths_b, backend=backend) == "key-b"
 
     delete_api_key(paths_a, backend=backend)  # deleting missing entry is a no-op
+
+
+def test_moving_data_dir_preserves_saved_api_key_via_instance_id(tmp_path, monkeypatch):
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    backend = FakeKeyring()
+    original = AppPaths.create(tmp_path / "old-location" / ".jobscraper")
+    save_api_key(original, "portable-key", backend=backend)
+    original_service = keyring_service_name(original)
+
+    moved_dir = tmp_path / "new-location" / ".jobscraper"
+    shutil.move(str(original.root), str(moved_dir))
+    moved = AppPaths.create(moved_dir)
+
+    assert get_api_key(moved, backend=backend) == "portable-key"
+    assert keyring_service_name(moved) == original_service
+
+
+def test_legacy_fallback_returns_key_even_when_instance_id_write_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    backend = FakeKeyring()
+    paths = AppPaths.create(tmp_path / "readonly-legacy" / ".jobscraper").ensure()
+    legacy_digest = hashlib.sha256(str(paths.root.resolve()).encode("utf-8")).hexdigest()[:16]
+    legacy_service = f"jobscraper:{legacy_digest}"
+    backend.store[(legacy_service, API_KEY_ACCOUNT)] = "legacy-readonly-key"
+
+    def deny_write(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr("jobscraper.secrets._write_instance_id", deny_write)
+
+    assert get_api_key(paths, backend=backend) == "legacy-readonly-key"
+    assert backend.store[(legacy_service, API_KEY_ACCOUNT)] == "legacy-readonly-key"
+
+
+def test_legacy_path_hash_keyring_entry_falls_back_and_migrates(tmp_path, monkeypatch):
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    backend = FakeKeyring()
+    paths = AppPaths.create(tmp_path / "upgraded" / ".jobscraper").ensure()
+    legacy_digest = hashlib.sha256(str(paths.root.resolve()).encode("utf-8")).hexdigest()[:16]
+    legacy_service = f"jobscraper:{legacy_digest}"
+    backend.store[(legacy_service, API_KEY_ACCOUNT)] = "legacy-secret"
+
+    assert get_api_key(paths, backend=backend) == "legacy-secret"
+    assert paths.instance_id.exists()
+    new_service = keyring_service_name(paths)
+    assert new_service != legacy_service
+    assert backend.store[(new_service, API_KEY_ACCOUNT)] == "legacy-secret"
+    assert (legacy_service, API_KEY_ACCOUNT) not in backend.store
+
+    # Survives subsequent move after migration
+    moved_dir = tmp_path / "upgraded-moved" / ".jobscraper"
+    shutil.move(str(paths.root), str(moved_dir))
+    moved = AppPaths.create(moved_dir)
+    assert get_api_key(moved, backend=backend) == "legacy-secret"
+
+
+def test_delete_api_key_clears_legacy_entry_too(tmp_path, monkeypatch):
+    monkeypatch.delenv("JOBSCRAPER_AI_API_KEY", raising=False)
+    backend = FakeKeyring()
+    paths = AppPaths.create(tmp_path / "legacy-del" / ".jobscraper").ensure()
+    legacy_digest = hashlib.sha256(str(paths.root.resolve()).encode("utf-8")).hexdigest()[:16]
+    legacy_service = f"jobscraper:{legacy_digest}"
+    backend.store[(legacy_service, API_KEY_ACCOUNT)] = "old-key"
+
+    delete_api_key(paths, backend=backend)
+
+    assert (legacy_service, API_KEY_ACCOUNT) not in backend.store
+    assert get_api_key(paths, backend=backend) == ""
 
 
 class BrokenKeyring:

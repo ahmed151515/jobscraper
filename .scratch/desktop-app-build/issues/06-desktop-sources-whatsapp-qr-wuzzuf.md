@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] WhatsApp tab clearly states **fetch-only mode** (no persistent listener or fake live heartbeat), displays the secondary-number warning, and shows the last fetch timestamp.
 - [ ] Channel table displays `Enabled` checkbox, `Channel Name`, `JID`, `Channel cursor`, Post count, and colored status/error (`OK`, error string, `Disabled`), with search filter, **Enable All** / **Disable All**, and background **Sync Followed Channels** action honoring `whatsapp.lock`.

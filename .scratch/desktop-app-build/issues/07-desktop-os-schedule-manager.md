@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Displays honest states for `Not installed`, `Installed`, and `Mismatch` (showing installed executable path, `--data-dir`, interval, last run time/exit code, and next run).
 - [ ] Changing `fetch.interval_minutes` does not silently rewrite the OS task; instead, an **interval-mismatch** warning banner appears with **Install / Apply Interval**.
