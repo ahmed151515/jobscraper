@@ -189,6 +189,7 @@ const api = fn(document, fetch, setInterval, alert, URL);
             }
         ),
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=True,
     )
