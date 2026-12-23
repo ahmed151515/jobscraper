@@ -1,0 +1,440 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Job Review Workspace — Job Scraper</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'indigo-accent': '#5E6AD2',
+        'emerald-accent': '#22C55E',
+        'sky-accent': '#38BDF8',
+        'amber-accent': '#F59E0B',
+        'rose-accent': '#F43F5E',
+        'light-primary': '#4F46E5',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E0E7FF',
+        'light-on-primary-container': '#312E81',
+        'light-secondary': '#15803D',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DCFCE7',
+        'light-on-secondary-container': '#14532D',
+        'light-wuzzuf': '#0284C7',
+        'light-on-wuzzuf': '#131313',
+        'light-wuzzuf-container': '#E0F2FE',
+        'light-on-wuzzuf-container': '#075985',
+        'light-warning': '#D97706',
+        'light-on-warning': '#2A2A2A',
+        'light-warning-container': '#FEF3C7',
+        'light-on-warning-container': '#78350F',
+        'light-error': '#E11D48',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFE4E6',
+        'light-on-error-container': '#881337',
+        'light-background': '#F8FAFC',
+        'light-on-background': '#0F172A',
+        'light-surface': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'dark-primary': '#5E6AD2',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#262D52',
+        'dark-on-primary-container': '#C7D2FE',
+        'dark-secondary': '#22C55E',
+        'dark-on-secondary': '#052E16',
+        'dark-secondary-container': '#0F291E',
+        'dark-on-secondary-container': '#86EFAC',
+        'dark-wuzzuf': '#38BDF8',
+        'dark-on-wuzzuf': '#082F49',
+        'dark-wuzzuf-container': '#0C2233',
+        'dark-on-wuzzuf-container': '#7DD3FC',
+        'dark-warning': '#F59E0B',
+        'dark-on-warning': '#1C1917',
+        'dark-warning-container': '#2A1F0D',
+        'dark-on-warning-container': '#FCD34D',
+        'dark-error': '#F43F5E',
+        'dark-on-error': '#1E1E1E',
+        'dark-error-container': '#2D1219',
+        'dark-on-error-container': '#FDA4AF',
+        'dark-background': '#0D0F12',
+        'dark-on-background': '#F3F4F6',
+        'dark-surface': '#0D0F12',
+        'dark-surface-container-low': '#14171C',
+        'dark-surface-container': '#1B1F26',
+        'dark-surface-container-high': '#222730',
+        'dark-on-surface': '#F3F4F6',
+        'dark-on-surface-variant': '#9CA3AF',
+        'dark-outline': '#3A4150',
+        'dark-outline-variant': '#262B35',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-lg': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <div class="min-h-[1024px] grid grid-cols-[220px_1fr]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left Navigation Sidebar (220px fixed) -->
+    <aside class="bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant dark:border-dark-outline-variant min-h-[1024px] flex flex-col justify-between p-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- App Header -->
+        <div class="flex items-center gap-gutter-sm px-gutter-sm pt-gutter-xs">
+          <div class="w-7 h-7 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">terminal</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-headline text-title-md leading-none" data-design-text-token="title-md">Job Scraper</span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">SQLite · Local</span>
+          </div>
+        </div>
+
+        <!-- Primary Job Buckets -->
+        <nav aria-label="Job buckets" class="flex flex-col gap-0.5">
+          <a href="#unreviewed" aria-current="page" class="flex items-center justify-between px-gutter-sm py-1.5 rounded bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary" aria-hidden="true">inbox</span>
+              <span>Unreviewed</span>
+            </span>
+            <span class="px-1.5 py-0.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-mono text-mono-sm tabular-nums">18</span>
+          </a>
+
+          <a href="#applied" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary" aria-hidden="true">check_circle</span>
+              <span>Applied / Reviewed</span>
+            </span>
+            <span class="font-mono text-mono-sm tabular-nums">42</span>
+          </a>
+
+          <a href="#rejected" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">block</span>
+              <span>Rejected</span>
+            </span>
+            <span class="font-mono text-mono-sm tabular-nums">91</span>
+          </a>
+
+          <a href="#failed" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px] text-light-error dark:text-dark-error" aria-hidden="true">error_outline</span>
+              <span>Failed</span>
+            </span>
+            <span class="px-1.5 py-0.5 rounded-full bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-mono text-mono-sm tabular-nums">3</span>
+          </a>
+        </nav>
+
+        <!-- Divider + System Navigation -->
+        <div class="pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
+          <nav aria-label="System navigation" class="flex flex-col gap-0.5">
+            <details class="group">
+              <summary class="list-none cursor-pointer flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg [&amp;::-webkit-details-marker]:hidden">
+                <span class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">hub</span>
+                  <span>Sources</span>
+                </span>
+                <span class="material-symbols-outlined text-[15px] transition-transform group-open:rotate-90" aria-hidden="true">chevron_right</span>
+              </summary>
+              <div class="pl-6 mt-0.5 flex flex-col gap-0.5">
+                <a href="../linear-sources/SourcesManager.html?source=whatsapp" class="flex items-center justify-between px-gutter-sm py-1 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-md">
+                  <span class="flex items-center gap-2">
+                    <span class="w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary" aria-hidden="true"></span>
+                    <span>WhatsApp</span>
+                  </span>
+                </a>
+                <a href="../linear-sources/SourcesManager.html?source=wuzzuf" class="flex items-center justify-between px-gutter-sm py-1 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-md">
+                  <span class="flex items-center gap-2">
+                    <span class="w-1.5 h-1.5 rounded-full bg-light-wuzzuf dark:bg-dark-wuzzuf" aria-hidden="true"></span>
+                    <span>Wuzzuf</span>
+                  </span>
+                </a>
+                <a href="../linear-sources/SourcesManager.html?add=1" class="flex items-center gap-1.5 px-gutter-sm py-1 rounded text-light-on-surface-variant/75 dark:text-dark-on-surface-variant/75 hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">add</span>
+                  <span>Add Source</span>
+                </a>
+              </div>
+            </details>
+            <a href="../linear-agents/AgentsStudio.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">tune</span>
+              <span>Agents &amp; Filter</span>
+            </a>
+            <a href="../linear-runs/RunsConsole.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">terminal</span>
+              <span>Runs &amp; Console</span>
+            </a>
+            <a href="../linear-settings/Settings.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">settings</span>
+              <span>Settings</span>
+            </a>
+          </nav>
+        </div>
+      </div>
+
+      <!-- Compact Bottom Status Card -->
+      <div class="bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-sm flex flex-col gap-1">
+        <div class="flex items-center justify-between">
+          <span class="flex items-center gap-1.5 font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">
+            <span class="w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary"></span>
+            <span>Scheduler On · 15m</span>
+          </span>
+        </div>
+        <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">Next sync in 08:42</span>
+        <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">Tray &amp; Alerts: Active</span>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="flex flex-col min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <!-- Top Command Bar (52px) -->
+      <header class="h-[52px] bg-light-surface dark:bg-dark-surface border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="relative flex-1 max-w-xl">
+          <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search job posts, skills, companies, Arabic/English... Ctrl+K" aria-label="Global search" class="w-full h-8 pl-8 pr-3 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-body-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <span class="h-7 px-gutter-sm rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container inline-flex items-center gap-1.5 font-mono text-mono-sm tabular-nums">
+            <span class="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning"></span>
+            <span>14 Pending</span>
+          </span>
+
+          <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-label text-label-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">sync</span>
+            <span>Fetch Now</span>
+          </button>
+
+          <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary inline-flex items-center gap-1.5 font-label text-label-md hover:opacity-90">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bolt</span>
+            <span>Classify Pending</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Master-Detail 3-Pane Unified Feed -->
+      <main class="flex-1 grid grid-cols-[380px_1fr]">
+        <!-- Middle Pane: 380px Unified Feed -->
+        <section aria-label="Unified job feed" class="bg-light-surface dark:bg-dark-surface border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+          <!-- Active Card 1 -->
+          <article role="button" tabindex="0" class="p-gutter-md bg-light-surface-container dark:bg-dark-surface-container border-l-2 border-l-light-primary dark:border-l-dark-primary flex flex-col gap-1.5 cursor-pointer">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-light-wuzzuf-container dark:bg-dark-wuzzuf-container text-light-on-wuzzuf-container dark:text-dark-on-wuzzuf-container font-label text-label-sm">
+                <span>Wuzzuf</span>
+              </span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">12m ago</span>
+            </div>
+            <h2 class="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface" dir="auto">Senior Backend Engineer (Python / FastAPI)</h2>
+            <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2" dir="auto">
+              مطلوب مهندس برمجيات Backend خبرة 3+ سنوات في Python و FastAPI للعمل Hybrid في القاهرة الجديدة.
+            </p>
+            <div class="flex items-center justify-between pt-0.5">
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">Claude</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">+2 channels</span>
+            </div>
+          </article>
+
+          <!-- Card 2 -->
+          <article role="button" tabindex="0" class="p-gutter-md bg-light-surface dark:bg-dark-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low flex flex-col gap-1.5 cursor-pointer">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">
+                <span>@egypt_tech_jobs</span>
+              </span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">29m ago</span>
+            </div>
+            <h2 class="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface" dir="auto">AI Systems &amp; LLM Backend Engineer</h2>
+            <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2" dir="auto">
+              شركة AI في المعادي بتدور على مهندس Python خبرة في RAG و LangGraph و PostgreSQL.
+            </p>
+            <div class="flex items-center justify-between pt-0.5">
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">OpenCode</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Maadi · Remote</span>
+            </div>
+          </article>
+
+          <!-- Card 3 -->
+          <article role="button" tabindex="0" class="p-gutter-md bg-light-surface dark:bg-dark-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low flex flex-col gap-1.5 cursor-pointer">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">
+                <span>@cairo_tech</span>
+              </span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">54m ago</span>
+            </div>
+            <h2 class="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">Distributed Systems Engineer (Go / Redis)</h2>
+            <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2">
+              Hiring a Go Backend Engineer for high-throughput fintech microservices. Competitive USD package.
+            </p>
+            <div class="flex items-center justify-between pt-0.5">
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">AG</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Full-time</span>
+            </div>
+          </article>
+
+          <!-- Card 4 -->
+          <article role="button" tabindex="0" class="p-gutter-md bg-light-surface dark:bg-dark-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low flex flex-col gap-1.5 cursor-pointer">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-light-wuzzuf-container dark:bg-dark-wuzzuf-container text-light-on-wuzzuf-container dark:text-dark-on-wuzzuf-container font-label text-label-sm">
+                <span>Wuzzuf</span>
+              </span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">1h ago</span>
+            </div>
+            <h2 class="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface" dir="auto">Platform / DevOps Engineer (Kubernetes)</h2>
+            <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2" dir="auto">
+              مطلوب DevOps Engineer خبرة في Docker, Kubernetes, Terraform للعمل عن بُعد مع فريق هندسي.
+            </p>
+            <div class="flex items-center justify-between pt-0.5">
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">Claude</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Remote</span>
+            </div>
+          </article>
+        </section>
+
+        <!-- Right Pane: Fluid Detail & Decision View -->
+        <section aria-label="Job detail and decision view" class="bg-light-surface dark:bg-dark-surface flex flex-col justify-between">
+          <div class="flex flex-col">
+            <!-- Top Sticky Action Bar (All buttons aligned on ONE single row) -->
+            <div class="px-gutter-xl py-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary inline-flex items-center gap-1.5 font-label text-label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check</span>
+                  <span>Mark Applied (A)</span>
+                </button>
+                <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-error dark:text-dark-error inline-flex items-center gap-1.5 font-label text-label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">close</span>
+                  <span>Reject (X)</span>
+                </button>
+                <button type="button" class="h-8 px-gutter-md rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container inline-flex items-center gap-1.5 font-label text-label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">refresh</span>
+                  <span>Re-classify (R)</span>
+                </button>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">J / K to navigate</span>
+            </div>
+
+            <div class="p-gutter-xl flex flex-col gap-gutter-lg">
+              <!-- Compact AI Match Reason Callout ABOVE Post Body -->
+              <div class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-md flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="px-2 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm">Matched</span>
+                    <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Claude Code · filter_v2.4</span>
+                  </div>
+                  <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">AI Match Reason</span>
+                </div>
+                <p class="text-body-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-md">
+                  Strong Python 3.11+ &amp; FastAPI backend role, 3+ yrs experience aligned with target stack, Cairo Hybrid schedule, and verified direct apply contacts.
+                </p>
+              </div>
+
+              <!-- Title & Full Job Post Body -->
+              <div class="flex flex-col gap-gutter-md">
+                <h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface" dir="auto" data-design-text-token="headline-lg">
+                  Senior Backend Engineer (Python / FastAPI) — PayFlow Egypt
+                </h1>
+
+                <div class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-lg flex flex-col gap-gutter-md max-w-prose">
+                  <p class="text-body-lg text-light-on-surface dark:text-dark-on-surface" dir="auto" data-design-text-token="body-lg">
+                    مطلوب مهندس برمجيات Backend (Python / FastAPI) للانضمام إلى فريق الهندسة في شركة PayFlow FinTech بالقاهرة الجديدة (Hybrid - 3 أيام من المكتب).
+                  </p>
+                  <p class="text-body-md text-light-on-surface dark:text-dark-on-surface" dir="auto" data-design-text-token="body-md">
+                    Requirements: 3+ years building production APIs with Python 3.11+, FastAPI, PostgreSQL, Redis, and Docker. Experience with async workers and payment gateway integrations is a plus.
+                  </p>
+                  <p class="text-body-md text-light-on-surface dark:text-dark-on-surface" dir="auto" data-design-text-token="body-md">
+                    للتقديم ابعت الـ CV على الإيميل أو تواصل عبر الواتساب مع ذكر المسمى الوظيفي.
+                  </p>
+                </div>
+              </div>
+
+              <!-- Smart Extracted Actions Bar -->
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-mono text-mono-sm hover:border-light-primary dark:hover:border-dark-primary">
+                  <span class="material-symbols-outlined text-[15px] text-light-secondary dark:text-dark-secondary" aria-hidden="true">content_copy</span>
+                  <span>Copy hr@payflow-eg.com</span>
+                </button>
+                <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-mono text-mono-sm hover:border-light-wuzzuf dark:hover:border-dark-wuzzuf">
+                  <span class="material-symbols-outlined text-[15px] text-light-wuzzuf dark:text-dark-wuzzuf" aria-hidden="true">open_in_new</span>
+                  <span>Open Wuzzuf Job</span>
+                </button>
+                <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-mono text-mono-sm hover:border-light-primary dark:hover:border-dark-primary">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">chat</span>
+                  <span>Copy +20 109 442 8810</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Subtle Footer Metadata -->
+          <footer class="px-gutter-xl py-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+            <span>Seen in: Wuzzuf, @egypt_tech_jobs</span>
+            <span>sha256:9f4a21c8</span>
+            <span>first_seen: 11:16:04 · classified: 11:16:19</span>
+          </footer>
+        </section>
+      </main>
+    </div>
+  </div>
+
+
+
+</body></html>

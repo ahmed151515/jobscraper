@@ -1,0 +1,485 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sources — Job Scraper</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'indigo-accent': '#5E6AD2',
+        'emerald-accent': '#22C55E',
+        'sky-accent': '#38BDF8',
+        'amber-accent': '#F59E0B',
+        'rose-accent': '#F43F5E',
+        'light-primary': '#4F46E5',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E0E7FF',
+        'light-on-primary-container': '#312E81',
+        'light-secondary': '#15803D',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DCFCE7',
+        'light-on-secondary-container': '#14532D',
+        'light-wuzzuf': '#0284C7',
+        'light-on-wuzzuf': '#131313',
+        'light-wuzzuf-container': '#E0F2FE',
+        'light-on-wuzzuf-container': '#075985',
+        'light-warning': '#D97706',
+        'light-on-warning': '#2A2A2A',
+        'light-warning-container': '#FEF3C7',
+        'light-on-warning-container': '#78350F',
+        'light-error': '#E11D48',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFE4E6',
+        'light-on-error-container': '#881337',
+        'light-background': '#F8FAFC',
+        'light-on-background': '#0F172A',
+        'light-surface': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'dark-primary': '#5E6AD2',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#262D52',
+        'dark-on-primary-container': '#C7D2FE',
+        'dark-secondary': '#22C55E',
+        'dark-on-secondary': '#052E16',
+        'dark-secondary-container': '#0F291E',
+        'dark-on-secondary-container': '#86EFAC',
+        'dark-wuzzuf': '#38BDF8',
+        'dark-on-wuzzuf': '#082F49',
+        'dark-wuzzuf-container': '#0C2233',
+        'dark-on-wuzzuf-container': '#7DD3FC',
+        'dark-warning': '#F59E0B',
+        'dark-on-warning': '#1C1917',
+        'dark-warning-container': '#2A1F0D',
+        'dark-on-warning-container': '#FCD34D',
+        'dark-error': '#F43F5E',
+        'dark-on-error': '#1E1E1E',
+        'dark-error-container': '#2D1219',
+        'dark-on-error-container': '#FDA4AF',
+        'dark-background': '#0D0F12',
+        'dark-on-background': '#F3F4F6',
+        'dark-surface': '#0D0F12',
+        'dark-surface-container-low': '#14171C',
+        'dark-surface-container': '#1B1F26',
+        'dark-surface-container-high': '#222730',
+        'dark-on-surface': '#F3F4F6',
+        'dark-on-surface-variant': '#9CA3AF',
+        'dark-outline': '#3A4150',
+        'dark-outline-variant': '#262B35',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"IBM Plex Sans Arabic"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-lg': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <div class="min-h-[1024px] grid grid-cols-[220px_1fr]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left Navigation Sidebar (220px fixed, identical shell) -->
+    <aside class="bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant dark:border-dark-outline-variant min-h-[1024px] flex flex-col justify-between p-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-lg">
+        <div class="flex items-center gap-gutter-sm px-gutter-sm pt-gutter-xs">
+          <div class="w-7 h-7 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">terminal</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-headline text-title-md leading-none" data-design-text-token="title-md">Job Scraper</span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">SQLite · Local</span>
+          </div>
+        </div>
+
+        <nav aria-label="Job buckets" class="flex flex-col gap-0.5">
+          <a href="../linear-triage/JobTriage.html" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">inbox</span>
+              <span>Unreviewed</span>
+            </span>
+            <span class="px-1.5 py-0.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-mono text-mono-sm tabular-nums">18</span>
+          </a>
+          <a href="../linear-triage/JobTriage.html" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary" aria-hidden="true">check_circle</span>
+              <span>Applied / Reviewed</span>
+            </span>
+            <span class="font-mono text-mono-sm tabular-nums">42</span>
+          </a>
+          <a href="../linear-triage/JobTriage.html" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">block</span>
+              <span>Rejected</span>
+            </span>
+            <span class="font-mono text-mono-sm tabular-nums">91</span>
+          </a>
+          <a href="../linear-triage/JobTriage.html" class="flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+            <span class="flex items-center gap-gutter-sm font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px] text-light-error dark:text-dark-error" aria-hidden="true">error_outline</span>
+              <span>Failed</span>
+            </span>
+            <span class="px-1.5 py-0.5 rounded-full bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-mono text-mono-sm tabular-nums">3</span>
+          </a>
+        </nav>
+
+        <div class="pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
+          <nav aria-label="System navigation" class="flex flex-col gap-0.5">
+            <details open class="group">
+              <summary class="list-none cursor-pointer flex items-center justify-between px-gutter-sm py-1.5 rounded text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg [&amp;::-webkit-details-marker]:hidden">
+                <span class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary" aria-hidden="true">hub</span>
+                  <span>Sources</span>
+                </span>
+                <span class="material-symbols-outlined text-[15px] transition-transform group-open:rotate-90" aria-hidden="true">chevron_right</span>
+              </summary>
+              <div class="pl-6 mt-0.5 flex flex-col gap-0.5">
+                <button id="nav-whatsapp" type="button" aria-current="page" class="w-full text-left flex items-center justify-between px-gutter-sm py-1 rounded bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md">
+                  <span class="flex items-center gap-2">
+                    <span class="w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary" aria-hidden="true"></span>
+                    <span>WhatsApp</span>
+                  </span>
+                </button>
+                <button id="nav-wuzzuf" type="button" class="w-full text-left flex items-center justify-between px-gutter-sm py-1 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container border border-transparent font-label text-label-md">
+                  <span class="flex items-center gap-2">
+                    <span class="w-1.5 h-1.5 rounded-full bg-light-wuzzuf dark:bg-dark-wuzzuf" aria-hidden="true"></span>
+                    <span>Wuzzuf</span>
+                  </span>
+                </button>
+                <button id="add-source-btn" type="button" class="w-full text-left flex items-center gap-1.5 px-gutter-sm py-1 rounded text-light-on-surface-variant/75 dark:text-dark-on-surface-variant/75 hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">add</span>
+                  <span>Add Source</span>
+                </button>
+              </div>
+            </details>
+            <a href="../linear-agents/AgentsStudio.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">tune</span>
+              <span>Agents &amp; Filter</span>
+            </a>
+            <a href="../linear-runs/RunsConsole.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">terminal</span>
+              <span>Runs &amp; Console</span>
+            </a>
+            <a href="../linear-settings/Settings.html" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">settings</span>
+              <span>Settings</span>
+            </a>
+          </nav>
+        </div>
+      </div>
+
+      <div class="bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-sm flex flex-col gap-1">
+        <span class="flex items-center gap-1.5 font-label text-label-sm">
+          <span class="w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary"></span>
+          <span>Scheduler On · 15m</span>
+        </span>
+        <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">Next sync in 08:42</span>
+        <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">Tray &amp; Alerts: Active</span>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="flex flex-col min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <!-- Top Command Bar (52px, identical shell) -->
+      <header class="h-[52px] bg-light-surface dark:bg-dark-surface border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="relative flex-1 max-w-xl">
+          <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search job posts, skills, companies, Arabic/English... Ctrl+K" aria-label="Global search" class="w-full h-8 pl-8 pr-3 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-body-sm">
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <span class="h-7 px-gutter-sm rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container inline-flex items-center gap-1.5 font-mono text-mono-sm tabular-nums">
+            <span class="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning"></span>
+            <span>14 Pending</span>
+          </span>
+          <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-label text-label-md">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">sync</span>
+            <span>Fetch Now</span>
+          </button>
+          <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary inline-flex items-center gap-1.5 font-label text-label-md">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bolt</span>
+            <span>Classify Pending</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Sources Content -->
+      <main class="flex-1 p-gutter-xl flex flex-col gap-gutter-lg">
+        <!-- Dedicated WhatsApp View -->
+        <div id="view-whatsapp" class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-0.5">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2 h-2 rounded-full bg-light-secondary dark:bg-dark-secondary" aria-hidden="true"></span>
+                <h1 class="font-headline text-headline-lg" data-design-text-token="headline-lg">WhatsApp Channels</h1>
+              </div>
+              <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only @newsletter channels &amp; QR session management</p>
+            </div>
+            <button id="qr-btn" type="button" class="h-8 px-gutter-md rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:border-light-primary dark:hover:border-dark-primary inline-flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">qr_code_2</span>
+              <span>Re-link QR Code</span>
+            </button>
+          </div>
+
+          <section class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded overflow-hidden flex flex-col">
+            <div class="px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2 h-2 rounded-full bg-light-secondary dark:bg-dark-secondary"></span>
+                <span class="font-headline text-title-md">WhatsApp Session: Connected · Read-only fetch mode</span>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Last heartbeat: 12s ago</span>
+            </div>
+
+            <div class="p-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+              <input type="search" placeholder="Filter followed @newsletter channels..." aria-label="Filter WhatsApp channels" class="w-80 h-8 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant text-body-sm">
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">4 channels tracked</span>
+            </div>
+
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">
+                  <th class="px-gutter-lg py-2">Channel</th>
+                  <th class="px-gutter-md py-2">Enabled</th>
+                  <th class="px-gutter-md py-2">last_fetched_at</th>
+                  <th class="px-gutter-lg py-2">last_error</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant font-mono text-mono-sm tabular-nums">
+                <tr>
+                  <td class="px-gutter-lg py-2.5">@egypt_tech_jobs</td>
+                  <td class="px-gutter-md py-2.5"><input type="checkbox" checked aria-label="Enable egypt_tech_jobs" class="rounded-sm text-light-secondary dark:text-dark-secondary"></td>
+                  <td class="px-gutter-md py-2.5 text-light-on-surface-variant dark:text-dark-on-surface-variant">2026-12-22 11:25:04</td>
+                  <td class="px-gutter-lg py-2.5"><span class="px-1.5 py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">OK</span></td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-lg py-2.5">@dev_jobs_eg</td>
+                  <td class="px-gutter-md py-2.5"><input type="checkbox" checked aria-label="Enable dev_jobs_eg" class="rounded-sm text-light-secondary dark:text-dark-secondary"></td>
+                  <td class="px-gutter-md py-2.5 text-light-on-surface-variant dark:text-dark-on-surface-variant">2026-12-22 11:25:06</td>
+                  <td class="px-gutter-lg py-2.5"><span class="px-1.5 py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">OK</span></td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-lg py-2.5">@cairo_tech</td>
+                  <td class="px-gutter-md py-2.5"><input type="checkbox" checked aria-label="Enable cairo_tech" class="rounded-sm text-light-secondary dark:text-dark-secondary"></td>
+                  <td class="px-gutter-md py-2.5 text-light-on-surface-variant dark:text-dark-on-surface-variant">2026-12-22 11:10:12</td>
+                  <td class="px-gutter-lg py-2.5"><span class="px-1.5 py-0.5 rounded-sm bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container">Rate limit 429</span></td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-lg py-2.5">@ai_ml_mena</td>
+                  <td class="px-gutter-md py-2.5"><input type="checkbox" aria-label="Enable ai_ml_mena" class="rounded-sm text-light-secondary dark:text-dark-secondary"></td>
+                  <td class="px-gutter-md py-2.5 text-light-on-surface-variant dark:text-dark-on-surface-variant">2026-12-21 19:40:00</td>
+                  <td class="px-gutter-lg py-2.5"><span class="px-1.5 py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant">Paused</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+
+        <!-- Dedicated Wuzzuf View -->
+        <div id="view-wuzzuf" hidden class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-0.5">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2 h-2 rounded-full bg-light-wuzzuf dark:bg-dark-wuzzuf" aria-hidden="true"></span>
+                <h1 class="font-headline text-headline-lg" data-design-text-token="headline-lg">Wuzzuf Saved Queries</h1>
+              </div>
+              <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Search queries, experience filters &amp; scraper crawl limits</p>
+            </div>
+            <button type="button" class="h-8 px-gutter-md rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">+ Add Wuzzuf Query</button>
+          </div>
+
+          <section class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded overflow-hidden flex flex-col">
+            <div class="px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-md">
+                <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
+                  <input type="checkbox" checked class="rounded-sm text-light-wuzzuf dark:text-dark-wuzzuf">
+                  <span class="font-headline text-title-md">Wuzzuf Scraper Enabled</span>
+                </label>
+                <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">3 pages/query · Max age: 7d</span>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">2 active queries</span>
+            </div>
+
+            <div class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <div class="px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-md">
+                  <input type="checkbox" checked aria-label="Toggle Backend Engineer query" class="rounded-sm text-light-wuzzuf dark:text-dark-wuzzuf">
+                  <div class="flex flex-col">
+                    <span class="font-label text-label-lg">Backend Engineer · Python/FastAPI · Cairo · Mid-Level</span>
+                    <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">Last fetched: 24 posts · 11:25</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-sm">
+                  <button type="button" aria-label="Edit query" class="p-1.5 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span></button>
+                  <button type="button" aria-label="Delete query" class="p-1.5 rounded-sm text-light-error dark:text-dark-error hover:bg-light-error-container dark:hover:bg-dark-error-container"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span></button>
+                </div>
+              </div>
+
+              <div class="px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-md">
+                  <input type="checkbox" checked aria-label="Toggle AI LLM query" class="rounded-sm text-light-wuzzuf dark:text-dark-wuzzuf">
+                  <div class="flex flex-col">
+                    <span class="font-label text-label-lg">AI / LLM Engineer · Remote</span>
+                    <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">Last fetched: 11 posts · 11:25</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-sm">
+                  <button type="button" aria-label="Edit query" class="p-1.5 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span></button>
+                  <button type="button" aria-label="Delete query" class="p-1.5 rounded-sm text-light-error dark:text-dark-error hover:bg-light-error-container dark:hover:bg-dark-error-container"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span></button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- QR Modal Preview -->
+  <div id="qr-modal" hidden class="fixed inset-0 bg-dark-surface/80 flex items-center justify-center p-gutter-xl z-50">
+    <div class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-xl w-80 flex flex-col items-center gap-gutter-md text-center">
+      <h3 class="font-headline text-title-md">Scan WhatsApp QR (Read-Only)</h3>
+      <div class="w-40 h-40 rounded bg-light-surface flex items-center justify-center">
+        <span class="material-symbols-outlined text-[96px] text-light-on-surface" aria-hidden="true">qr_code_2</span>
+      </div>
+      <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">WhatsApp → Linked Devices → Link a Device</p>
+      <button id="qr-close" type="button" class="h-8 px-gutter-lg rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md">Close</button>
+    </div>
+  </div>
+
+  <!-- Add Source Modal -->
+  <div id="add-source-modal" hidden class="fixed inset-0 bg-dark-surface/80 flex items-center justify-center p-gutter-xl z-50">
+    <div class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-xl w-96 flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <h3 class="font-headline text-title-md">Add Data Source</h3>
+        <button id="add-source-close" type="button" aria-label="Close" class="p-1 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Connect additional local scrapers or feed adapters.</p>
+      <div class="flex flex-col gap-gutter-sm">
+        <div class="px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+          <span class="font-label text-label-md">Telegram Channels</span>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Planned</span>
+        </div>
+        <div class="px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+          <span class="font-label text-label-md">LinkedIn Job Alerts</span>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Planned</span>
+        </div>
+        <div class="px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+          <span class="font-label text-label-md">RSS / Custom Webhook</span>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Planned</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const navWa = document.getElementById('nav-whatsapp');
+      const navWz = document.getElementById('nav-wuzzuf');
+      const viewWa = document.getElementById('view-whatsapp');
+      const viewWz = document.getElementById('view-wuzzuf');
+
+      const activeClasses = ['bg-light-surface-container', 'dark:bg-dark-surface-container', 'text-light-on-surface', 'dark:text-dark-on-surface', 'border-light-outline-variant', 'dark:border-dark-outline-variant'];
+      const idleClasses = ['text-light-on-surface-variant', 'dark:text-dark-on-surface-variant', 'hover:bg-light-surface-container', 'dark:hover:bg-dark-surface-container', 'border-transparent'];
+
+      function selectSource(source) {
+        const isWuzzuf = source === 'wuzzuf';
+        if (viewWa) viewWa.hidden = isWuzzuf;
+        if (viewWz) viewWz.hidden = !isWuzzuf;
+
+        if (navWa && navWz) {
+          const activeBtn = isWuzzuf ? navWz : navWa;
+          const idleBtn = isWuzzuf ? navWa : navWz;
+          activeBtn.classList.remove(...idleClasses);
+          activeBtn.classList.add(...activeClasses);
+          activeBtn.setAttribute('aria-current', 'page');
+
+          idleBtn.classList.remove(...activeClasses);
+          idleBtn.classList.add(...idleClasses);
+          idleBtn.removeAttribute('aria-current');
+        }
+      }
+
+      if (navWa) navWa.addEventListener('click', () => selectSource('whatsapp'));
+      if (navWz) navWz.addEventListener('click', () => selectSource('wuzzuf'));
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('source') === 'wuzzuf') selectSource('wuzzuf');
+
+      const modal = document.getElementById('qr-modal');
+      const openBtn = document.getElementById('qr-btn');
+      const closeBtn = document.getElementById('qr-close');
+      if (openBtn && modal) openBtn.addEventListener('click', () => { modal.hidden = false; });
+      if (closeBtn && modal) closeBtn.addEventListener('click', () => { modal.hidden = true; });
+
+      const addModal = document.getElementById('add-source-modal');
+      const addBtn = document.getElementById('add-source-btn');
+      const addClose = document.getElementById('add-source-close');
+      if (addBtn && addModal) addBtn.addEventListener('click', () => { addModal.hidden = false; });
+      if (addClose && addModal) addClose.addEventListener('click', () => { addModal.hidden = true; });
+      if (params.get('add') === '1' && addModal) addModal.hidden = false;
+    })();
+  </script>
+
+
+</body></html>
