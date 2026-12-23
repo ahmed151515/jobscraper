@@ -156,13 +156,11 @@ def _default_test_connection(
 
 
 def _isolation_info(backend: str, translator: Translator) -> tuple[str, str]:
-    """Return ``(badge_text, variant)`` for honest isolation tier display."""
-    raw = AI_BACKENDS.get(backend, "best-effort")
-    if raw == "zero-tool":
-        return translator.tr("ag_isolation_zero"), "ok"
+    """Return optional warning ``(badge_text, variant)`` only where needed."""
+    raw = AI_BACKENDS.get(backend, "")
     if "windows" in raw.casefold():
         return translator.tr("ag_isolation_win_warn"), "danger"
-    return translator.tr("ag_isolation_best"), "warn"
+    return "", ""
 
 
 class _BackendCard(QFrame):
@@ -219,9 +217,12 @@ class _BackendCard(QFrame):
                 w.setParent(None)
                 w.deleteLater()
         self.availability_badge = make_badge(availability_text, availability_variant)
-        self.isolation_badge = make_badge(isolation_text, isolation_variant)
         self._badges_flow.addWidget(self.availability_badge)
-        self._badges_flow.addWidget(self.isolation_badge)
+        if isolation_text:
+            self.isolation_badge = make_badge(isolation_text, isolation_variant)
+            self._badges_flow.addWidget(self.isolation_badge)
+        else:
+            self.isolation_badge = None
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:

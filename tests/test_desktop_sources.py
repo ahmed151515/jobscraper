@@ -499,7 +499,7 @@ def test_wuzzuf_view_rescan_confirmation_and_cursor_reset(qapp, tmp_path, monkey
     qapp.processEvents()
 
     assert captured_text
-    assert f"{MAX_PAGES}" in captured_text[0]
+    assert f"{MAX_PAGES * 30}" in captured_text[0]
     assert "30" in captured_text[0]
     assert ctx.db.get_source("wuzzuf")["cursor"] == "2026-01-01T00:00:00Z"
 

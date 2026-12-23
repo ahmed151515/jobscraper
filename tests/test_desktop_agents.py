@@ -256,11 +256,12 @@ def test_agents_view_backend_cards_badges_and_quota_protection(qapp, ctx: AppCon
         assert view.backend_cards["claude"].availability_badge.text() == "CLI Ready"
         assert view.backend_cards["codex"].availability_badge.text() == "Not Found"
 
-        assert view.backend_cards["api"].isolation_badge.text() == "zero-tool"
-        assert view.backend_cards["claude"].isolation_badge.text() == "zero-tool"
-        assert view.backend_cards["codex"].isolation_badge.text() == "best-effort"
-        assert view.backend_cards["opencode"].isolation_badge.text() == "best-effort · no Windows OS sandbox"
-        assert view.backend_cards["agy"].isolation_badge.text() == "best-effort"
+        assert view.backend_cards["api"].isolation_badge is None
+        assert view.backend_cards["claude"].isolation_badge is None
+        assert view.backend_cards["codex"].isolation_badge is None
+        assert view.backend_cards["opencode"].isolation_badge is not None
+        assert view.backend_cards["opencode"].isolation_badge.text() == "No Windows sandbox"
+        assert view.backend_cards["agy"].isolation_badge is None
 
         # Explicitly selecting a CLI backend while on_fetch triggers quota-burn protection
         assert view.when_combo.currentData() == "on_fetch"
@@ -407,7 +408,8 @@ def test_agents_view_untruncated_prompt_and_filter_version_bump(qapp, ctx: AppCo
         qapp.processEvents()
 
         # Prompt note explicitly states zero truncation
-        assert "zero truncation" in view.prompt_note_lbl.text().lower()
+        assert "full job post" in view.prompt_note_lbl.text().lower()
+        assert "full prompt" in view.prompt_note_lbl.text().lower()
         assert "v1" in view.version_badge.text()
 
         # Saving unchanged values or only non-filter settings does NOT bump filter_version
