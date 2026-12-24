@@ -8,7 +8,7 @@ This page covers the development environment, tests, PyInstaller builds (both le
 - Windows x64 or Linux x64
 - Linux: `libmagic1` (`sudo apt install libmagic1`) — keep installed until bundled `libmagic` is verified on a clean container without it
 - Linux Desktop runtime (X11/XCB): `libegl1`, `libxkbcommon-x11-0`, `libxcb-cursor0`, `libxcb-icccm4`, `libxcb-image0`, `libxcb-keysyms1`, `libxcb-randr0`, `libxcb-render-util0`, `libxcb-shape0`, `libxcb-xinerama0`, `libxcb-xfixes0`
-- The pinned dependencies from `pyproject.toml`, including `neonize==0.5.2`
+- The pinned dependencies from `pyproject.toml`, including `neonize==0.13.0`
 
 ## Development setup
 

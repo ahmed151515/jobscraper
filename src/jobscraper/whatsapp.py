@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Callable, Iterator, TextIO
 
 from neonize import NewClient, extract_text
-from neonize.events import ConnectedEv, DisconnectedEv, LoggedOutEv
+from neonize.events import (
+    ClientOutdatedEv,
+    ConnectedEv,
+    DisconnectedEv,
+    LoggedOutEv,
+)
 from neonize.types import MessageServerID
 from neonize.utils import build_jid
 
@@ -79,7 +84,7 @@ def _silenced_fd_output() -> Iterator[None]:
 class WhatsAppSession:
     """Own one neonize client and serialize all calls on this object.
 
-    neonize 0.5.2 runs the blocking Go connect loop on its own worker thread.
+    neonize runs the blocking Go connect loop on its own worker thread.
     This class adds a second, explicit thread so the command can wait for
     ConnectedEv and then call client methods from the main thread.
     """
@@ -140,6 +145,14 @@ class WhatsAppSession:
             self.logged_out.set()
             self.error = WhatsAppError("WhatsApp session logged out")
 
+    def _on_client_outdated(self, client: NewClient, event: object) -> None:
+        if not self._stopping:
+            self.fatal.set()
+            self.error = WhatsAppError(
+                "WhatsApp rejected this client version (405 Client outdated). "
+                "Upgrade neonize / update Job Scraper to a newer build."
+            )
+
     def _on_disconnected(self, client: NewClient, event: object) -> None:
         if not self._stopping and not self.connected.is_set():
             self.fatal.set()
@@ -170,6 +183,7 @@ class WhatsAppSession:
             self.client.event.qr(lambda *_: None)
 
         self.client.event(ConnectedEv)(self._on_connected)
+        self.client.event(ClientOutdatedEv)(self._on_client_outdated)
         self.client.event(LoggedOutEv)(self._on_logged_out)
         self.client.event(DisconnectedEv)(self._on_disconnected)
 

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "neonize==0.5.2",
+  "neonize==0.13.0",
   "filelock>=3.13",
   "questionary>=2.0",
   "keyring>=25",
