@@ -30,5 +30,6 @@ Use a separate WhatsApp session database and a single-instance lock. Advance a p
 - Classification can run on demand and does not hold a WhatsApp session.
 - Live metadata is not stored.
 - The tool is read-only and never sends WhatsApp messages.
+- The WhatsApp adapter handles `ClientOutdatedEv` and reports `405 Client outdated` directly instead of suggesting re-authentication.
 - Live delivery can be added later if `MessageEv` proves reliable, without changing the database, classifier, or UI.
 - Older `neonize` versions may panic on deleted/contentless Posts; do not loosen the pin.

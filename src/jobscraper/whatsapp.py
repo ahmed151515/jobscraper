@@ -146,7 +146,7 @@ class WhatsAppSession:
             self.error = WhatsAppError("WhatsApp session logged out")
 
     def _on_client_outdated(self, client: NewClient, event: object) -> None:
-        if not self._stopping:
+        if not self._stopping or not self.connected.is_set():
             self.fatal.set()
             self.error = WhatsAppError(
                 "WhatsApp rejected this client version (405 Client outdated). "
